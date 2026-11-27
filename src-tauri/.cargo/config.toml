@@ -1,0 +1,4 @@
+# 编译缓存外移：G 盘空间不足，target 放到 E 盘
+# 注意：改用其他位置后首次编译为全量编译
+[build]
+target-dir = "E:/MOD/APMI-target"

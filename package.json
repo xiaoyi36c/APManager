@@ -1,0 +1,35 @@
+{
+  "name": "apmanager",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "APManager - 蓝色星原：旅谣 Model Importer",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "loader": "cargo build --release --manifest-path h3dloader/Cargo.toml && powershell -NoProfile -Command \"Copy-Item -LiteralPath 'h3dloader/target/release/h3dloader.dll' -Destination 'Resources/Loader/h3dloader.dll' -Force\"",
+    "icons": "node scripts/generate-icons.mjs",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "@tauri-apps/api": "^2.5.0",
+    "@tauri-apps/plugin-opener": "^2.2.6",
+    "antd": "^6.6.8",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.0"
+  },
+  "overrides": {
+    "@rc-component/trigger": "3.9.1"
+  }
+}

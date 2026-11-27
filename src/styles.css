@@ -1,0 +1,1217 @@
+/* 全局基础样式：布局与滚动条；组件外观统一交给 Ant Design */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light;
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #e9edf4;
+  color: #182033;
+  font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+:where(button, [role="button"], input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent, #315efb);
+  outline-offset: 2px;
+}
+
+/* 整体骨架：竖向布局铺满窗口 */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 浏览器预览提示条 */
+.preview-banner {
+  flex-shrink: 0;
+  padding: 6px 24px;
+  font-size: 12px;
+  line-height: 1.6;
+  background: #fffbe6;
+  border-bottom: 1px solid #ffe58f;
+  color: #d48806;
+}
+
+/* 无边框窗口的自定义标题栏：透明覆盖层，三栏底色延伸到窗口顶 */
+.titlebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  padding: 0 2px 0 10px;
+  background: transparent;
+  border-bottom: none;
+}
+
+.titlebar.overlay {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+
+/* 页面内容不套卡：按功能定位直接铺在内容区上，分区 = 节标题 + 细分隔线 */
+.page-wrap > .ant-card {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.page-wrap > .ant-card > .ant-card-head {
+  min-height: 44px;
+  background: transparent;
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* 弹窗同样玻璃化，保持一致 */
+.app-shell.has-wallpaper .ant-modal .ant-modal-content {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(20px) saturate(1.3);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+}
+
+.titlebar-actions {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+/* 标题栏按钮（含窗口控制） */
+.titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.titlebar-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: rgba(0, 0, 0, 0.88);
+}
+
+.titlebar-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.titlebar.overlay .titlebar-btn {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.titlebar.overlay .titlebar-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+/* 壁纸顶部偏浅时切深色按钮，保证对比度 */
+.titlebar.overlay.adaptive-dark .titlebar-btn {
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.titlebar.overlay.adaptive-dark .titlebar-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: rgba(0, 0, 0, 0.9);
+}
+
+/* 置顶激活态：亮底用品牌蓝，壁纸亮区用蓝底白钉 */
+.titlebar-btn.active {
+  color: var(--accent, #1677ff);
+}
+
+.titlebar.overlay .titlebar-btn.active {
+  background: rgba(255, 255, 255, 0.25);
+  color: #fff;
+}
+
+.titlebar.overlay.adaptive-dark .titlebar-btn.active {
+  background: rgba(22, 119, 255, 0.15);
+  color: #0958d9;
+}
+
+.titlebar-btn.window {
+  width: 40px;
+  padding: 0;
+}
+
+/* 置顶激活：图钉"钉下去"——实心 + 旋转 45°，与未置顶的斜针明显区分 */
+.titlebar-btn.active .anticon {
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+.titlebar-btn.window.close:hover {
+  background: #e81123;
+  color: #fff;
+}
+
+/* 深色主题：标题栏跟随暗色（透明覆盖层，底色由三栏提供） */
+.app-shell.theme-dark {
+  background: #141414;
+}
+
+.app-shell.theme-dark .titlebar-title {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.app-shell.theme-dark .titlebar-btn {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.app-shell.theme-dark .titlebar-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+
+/* 普通页面容器：纵向卡片流 */
+.page-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 16px 20px;
+}
+
+/* 可滚动页面（设置） */
+.page-wrap.page-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 单卡片页面：卡片撑满内容区，列表在卡片内部滚动 */
+.page-wrap > .ant-card.page-fill {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.page-fill > .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 调试页：工具行 + 日志面板 */
+.page-col {
+  padding-bottom: 12px;
+}
+
+/* 主页 */
+/* 启动按钮：压在壁纸 / 深色底上时保持醒目 */
+.home-launch.ant-btn-primary:not(:disabled) {
+  box-shadow: 0 6px 20px rgba(22, 104, 220, 0.4);
+}
+
+/* 控制台：深色面板 */
+.log-console {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #141414;
+}
+
+.log-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.log-console-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.log-console-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 16px 12px;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.log-line {
+  margin: 0;
+  break-words: anywhere;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 20px;
+  user-select: text;
+}
+
+.log-line .log-time {
+  margin-right: 6px;
+  font-variant-numeric: tabular-nums;
+  color: #5f6d6b;
+}
+
+/* 列表项长列表渲染优化 */
+.mod-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
+/* 卡片内空态：垂直居中，图标 + 标题 + 一句说明 */
+.fill-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-height: 220px;
+  padding: 24px;
+  text-align: center;
+}
+
+.fill-empty .ant-empty {
+  margin-bottom: 10px;
+}
+
+.fill-empty-title {
+  margin: 0;
+  font-size: 13px;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.fill-empty-hint {
+  margin: 0;
+  max-width: 320px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(0, 0, 0, 0.4);
+}
+
+.app-shell.theme-dark .fill-empty-title {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.app-shell.theme-dark .fill-empty-hint {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #d4d7dc;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #b8bcc4;
+}
+
+::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+/* 深色面板内的滚动条 */
+.scroll-dark::-webkit-scrollbar-thumb {
+  background-color: #3c4849;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.scroll-dark::-webkit-scrollbar-thumb:hover {
+  background-color: #4d5b5c;
+}
+
+/* ===== 游戏内按键（可视化键帽） ===== */
+
+.gamekey-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gamekey-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gamekey-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.gamekey-hint {
+  font-size: 11px;
+  color: rgba(127, 127, 127, 0.95);
+}
+
+.gamekey-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gamekey-group-name {
+  font-size: 11px;
+  color: rgba(127, 127, 127, 0.95);
+}
+
+.gamekey-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 键帽按钮：外观接近实体按键 */
+.gamekey {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px 5px 5px;
+  border: 1px solid rgba(127, 127, 127, 0.3);
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.08);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, transform 0.08s;
+}
+
+.gamekey:hover:not(:disabled) {
+  background: rgba(127, 127, 127, 0.16);
+  border-color: rgba(127, 127, 127, 0.45);
+}
+
+.gamekey:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.gamekey:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 自定义按键模式 */
+.gamekey-head-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.gamekey-edit-btn {
+  padding: 1px 8px;
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.gamekey-edit-btn:hover:not(:disabled) {
+  background: rgba(127, 127, 127, 0.14);
+  border-color: rgba(127, 127, 127, 0.5);
+}
+
+.gamekey-edit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gamekey.editing {
+  border-style: dashed;
+  cursor: pointer;
+}
+
+.gamekey.capturing {
+  border-color: var(--accent, #1677ff);
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.25);
+}
+
+.gamekey-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 52px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  border-radius: 6px;
+  background: linear-gradient(180deg, #4a505a, #2b3037);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.gamekey-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.gamekey-label {
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gamekey-desc {
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgba(127, 127, 127, 0.95);
+}
+
+.gamekey-msg {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.gamekey-msg.ok {
+  color: #52c41a;
+}
+
+.gamekey-msg.error {
+  color: #ff4d4f;
+}
+
+/* 紧凑模式（悬浮窗内） */
+.gamekey-panel--compact {
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.gamekey-panel--compact .gamekey-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 5px;
+}
+
+.gamekey-panel--compact .gamekey-cap {
+  min-width: 46px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+/* ===== 自绘悬停提示（绕开 antd v6 弹层定位缺陷） ===== */
+/* 气泡 = 界面卡片同材质：浅色白底黑字，深色/悬浮窗深灰白字，半透明毛玻璃 */
+.safe-tooltip {
+  position: fixed;
+  z-index: 3000;
+  pointer-events: none;
+  max-width: 280px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--safe-tip-bg, rgba(255, 255, 255, 0.98));
+  color: var(--safe-tip-fg, rgba(0, 0, 0, 0.88));
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  box-shadow: var(--safe-tip-shadow, 0 4px 14px rgba(0, 0, 0, 0.16));
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  animation: safe-tooltip-in 0.12s ease;
+}
+
+.app-shell.theme-dark .safe-tooltip,
+.overlay-root .safe-tooltip {
+  --safe-tip-bg: rgba(46, 48, 54, 0.94);
+  --safe-tip-fg: rgba(255, 255, 255, 0.92);
+  --safe-tip-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+/* 小箭头：与气泡同底色的 45° 小方块，按方向贴边 */
+.safe-tooltip::after {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: inherit;
+  border-radius: 1.5px;
+  transform: rotate(45deg);
+}
+
+.safe-tooltip-placement-right::after {
+  left: -3.5px;
+  top: 50%;
+  margin-top: -4.5px;
+}
+
+.safe-tooltip-placement-left::after {
+  right: -3.5px;
+  top: 50%;
+  margin-top: -4.5px;
+}
+
+.safe-tooltip-placement-top::after {
+  bottom: -3.5px;
+  left: 50%;
+  margin-left: -4.5px;
+}
+
+.safe-tooltip-placement-bottom::after {
+  top: -3.5px;
+  left: 50%;
+  margin-left: -4.5px;
+}
+
+@keyframes safe-tooltip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ===== 调试悬浮窗（独立透明置顶窗口） ===== */
+
+body.overlay-mode {
+  background: transparent;
+  overflow: hidden;
+}
+
+.overlay-root {
+  display: flex;
+  height: 100%;
+  padding: 6px;
+}
+
+.overlay-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  /* 关键：允许在窄窗口内收缩，否则内容最小宽度会撑破窗口造成裁切 */
+  min-width: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  /* 提高不透明度：避免主窗口文字透出造成"双层内容"干扰 */
+  background: rgba(16, 18, 22, 0.94);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.overlay-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* 拖拽区：与右侧按钮区分离，保证按钮点击不被拖拽手势吞掉 */
+.overlay-drag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  cursor: move;
+}
+
+.overlay-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #52c41a;
+  box-shadow: 0 0 6px rgba(82, 196, 26, 0.8);
+}
+
+.overlay-title {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.overlay-shortcut {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.overlay-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.overlay-head-actions .ant-btn {
+  height: 24px;
+  padding: 0 6px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.overlay-head-actions .ant-btn:hover:not(:disabled) {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.overlay-hide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 10px;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.overlay-hide:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.overlay-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: 8px 10px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* 开关区 */
+.overlay-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.overlay-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.overlay-switch-row .ant-switch {
+  flex-shrink: 0;
+}
+
+.overlay-switch-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.overlay-switch-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.overlay-switch-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.overlay-hint,
+.overlay-warn {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.overlay-hint {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.overlay-warn {
+  flex-shrink: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(250, 173, 20, 0.14);
+  color: #f0b429;
+}
+
+/* 日志区 */
+.overlay-log-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+.overlay-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.overlay-log-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.overlay-log-count {
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.overlay-log-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.overlay-log-actions .ant-btn {
+  height: 20px;
+  padding: 0 5px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.overlay-log-actions .ant-btn:hover:not(:disabled) {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.overlay-log {
+  flex: 1 1 120px;
+  min-height: 72px;
+  max-height: 260px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  user-select: text;
+}
+
+.overlay-line {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.55);
+  break-words: anywhere;
+}
+
+.overlay-line.warn {
+  color: #e0c377;
+}
+
+.overlay-line.error {
+  color: #ff7875;
+}
+
+.overlay-empty {
+  margin: 0;
+  padding: 4px 0;
+  color: rgba(255, 255, 255, 0.32);
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* 备注区：显式给出 flex 基准，避免 antd 的 width:100% 撑破窄窗口 */
+.overlay-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.overlay-note .ant-select {
+  flex: 0 1 168px;
+  width: auto;
+  min-width: 0;
+}
+
+.overlay-note .ant-input-affix-wrapper,
+.overlay-note .ant-input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.overlay-note .ant-btn {
+  flex: 0 0 auto;
+}
+
+/* 悬浮窗内 antd 控件紧凑化 */
+.overlay-body .ant-btn,
+.overlay-body .ant-select,
+.overlay-body .ant-input,
+.overlay-body .ant-input-affix-wrapper {
+  font-size: 12px;
+}
+
+.overlay-body .ant-select-selector {
+  font-size: 12px;
+}
+
+.overlay-msg {
+  flex-shrink: 0;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.overlay-msg.ok {
+  color: #95de64;
+}
+
+.overlay-msg.error {
+  color: #ff7875;
+}
+
+/* ===== 共享页面层级与现代化控件细节 ===== */
+::selection {
+  background: rgba(49, 94, 251, 0.2);
+}
+
+.page-wrap.page-with-heading {
+  gap: 18px;
+  padding: 24px clamp(20px, 2.5vw, 32px) 28px;
+}
+
+.page-wrap.page-scroll > * {
+  flex-shrink: 0;
+}
+
+.page-wrap.page-scroll > .page-fill {
+  min-height: 280px;
+}
+
+.page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.page-heading > div {
+  min-width: 0;
+}
+
+.page-heading h1 {
+  margin: 0;
+  color: var(--rail-fg-strong);
+  font-size: 23px;
+  font-weight: 680;
+  line-height: 1.35;
+  letter-spacing: -0.025em;
+}
+
+.page-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.page-heading-meta,
+.page-heading-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.page-heading-state {
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.page-heading-state > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.page-heading-state.is-active {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.page-narrow > * {
+  width: min(920px, 100%);
+  margin-inline: auto;
+}
+
+.page-toolbar {
+  flex-shrink: 0;
+}
+
+.page-wrap.page-with-heading > .ant-card,
+.page-settings #settings-game > .ant-card {
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--stage-bg) 88%, var(--accent) 2%);
+  box-shadow: 0 8px 24px rgba(35, 48, 77, 0.035);
+  overflow: hidden;
+}
+
+.page-wrap.page-with-heading > .ant-card > .ant-card-head,
+.page-settings #settings-game > .ant-card > .ant-card-head {
+  min-height: 50px;
+  padding-inline: 20px;
+  background: transparent;
+}
+
+.page-wrap.page-with-heading > .ant-card > .ant-card-head .ant-card-head-title,
+.page-settings #settings-game > .ant-card > .ant-card-head .ant-card-head-title {
+  color: var(--rail-fg-strong);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.page-wrap.page-with-heading > .ant-card > .ant-card-body,
+.page-settings #settings-game > .ant-card > .ant-card-body {
+  padding: 18px 20px;
+}
+
+.page-wrap.page-with-heading > .ant-card.mod-list-card > .ant-card-body {
+  padding: 0;
+}
+
+.page-wrap .ant-card-head-wrapper {
+  gap: 12px;
+}
+
+.page-wrap .ant-card-extra .ant-space {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.page-wrap .ant-btn,
+.panel .ant-btn {
+  font-weight: 500;
+}
+
+.page-wrap .ant-list-item {
+  padding-inline: 18px;
+  border-block-end-color: var(--hairline);
+  transition: background-color 0.16s ease;
+}
+
+.page-wrap .ant-list-item:hover {
+  background: var(--hover);
+}
+
+.page-wrap .ant-typography code {
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--panel-fg);
+}
+
+.mod-list-card > .ant-card-body > div:last-child {
+  background: color-mix(in srgb, var(--stage-bg) 94%, var(--accent) 2%);
+}
+
+.app-shell.theme-dark .page-wrap.page-with-heading > .ant-card,
+.app-shell.theme-dark .page-settings #settings-game > .ant-card {
+  box-shadow: none;
+}
+
+.app-shell.theme-dark .log-console {
+  background: #0e141e;
+}
+
+.app-shell.theme-dark .ant-btn:focus-visible,
+.app-shell.theme-dark .ant-input:focus-visible,
+.app-shell.theme-dark .ant-input-affix-wrapper:focus-visible {
+  outline-color: var(--accent);
+}
+
+.log-console {
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(11, 18, 31, 0.12);
+}
+
+.log-console-head {
+  padding: 10px 12px 10px 16px;
+}
+
+.preview-banner {
+  margin: 0;
+  padding: 7px 24px;
+  background: #fff8e5;
+  border-bottom-color: #f0dfaa;
+  color: #815b08;
+}
+
+.panel-resizer:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (max-width: 720px) {
+  .page-heading-meta {
+    display: none;
+  }
+
+  .page-heading {
+    align-items: flex-start;
+  }
+
+  .page-heading h1 {
+    font-size: 21px;
+  }
+}
+
+@media (forced-colors: active) {
+  .home-runtime-dot,
+  .page-heading-state > span,
+  .rail-dot {
+    forced-color-adjust: none;
+  }
+
+  .home-emblem,
+  .home-dock,
+  .page-wrap.page-with-heading > .ant-card {
+    border: 1px solid CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,834 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+
+import { OVERLAY_VISIBILITY_EVENT } from "../constants";
+import { api } from "../lib/api";
+import { toErrorMessage } from "../lib/format";
+import { appendLogLines, clearLogStore } from "../lib/logStore";
+import { isTauri, PREVIEW_NOTICE } from "../lib/tauri-env";
+import type {
+  AppInfo,
+  BusyAction,
+  DebugOption,
+  DebugState,
+  DumpFile,
+  InjectMode,
+  LaunchMode,
+  LaunchSettings,
+  LoaderUpdateInfo,
+  LogLevel,
+  ModItem,
+  Status,
+  UiSettings,
+  UiTheme,
+} from "../types";
+
+const EMPTY_STATUS: Status = {
+  gamePath: null,
+  installed: false,
+  injected: false,
+  modLoaded: false,
+  legacyResident: false,
+  gameRunning: false,
+  installedAt: null,
+  apmanagerVersion: null,
+  loaderVersion: "",
+};
+
+const STATUS_INTERVAL = 3000;
+const VALIDATE_DEBOUNCE = 350;
+
+/** 轮询结果未变化时复用旧对象，避免整棵树无谓重渲染 */
+function sameStatus(a: Status, b: Status): boolean {
+  return (
+    a.gamePath === b.gamePath &&
+    a.installed === b.installed &&
+    a.injected === b.injected &&
+    a.modLoaded === b.modLoaded &&
+    a.legacyResident === b.legacyResident &&
+    a.gameRunning === b.gameRunning &&
+    a.installedAt === b.installedAt &&
+    a.apmanagerVersion === b.apmanagerVersion &&
+    a.loaderVersion === b.loaderVersion
+  );
+}
+
+export function useLauncher() {
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [status, setStatus] = useState<Status>(EMPTY_STATUS);
+  const [mods, setMods] = useState<ModItem[]>([]);
+  const [path, setPath] = useState("");
+  const [pathValid, setPathValid] = useState<boolean | null>(null);
+  const [wallpaper, setWallpaper] = useState<string | null>(null);
+  const [uiTheme, setUiThemeState] = useState<UiTheme>("light");
+  const [fontSize, setFontSizeState] = useState(14);
+  const [autoUpdate, setAutoUpdateState] = useState(false);
+  const [loaderUpdate, setLoaderUpdate] = useState<LoaderUpdateInfo | null>(null);
+  const [launchMode, setLaunchModeState] = useState<LaunchMode>("direct");
+  const [launchTimeout, setLaunchTimeoutState] = useState(30);
+  const [channel, setChannelState] = useState("taptap");
+  const [channels, setChannelsList] = useState<{ id: string; name: string }[]>([]);
+  const [injectMode, setInjectModeState] = useState<InjectMode>("direct");
+  const [titlebarLight, setTitlebarLight] = useState(false);
+  const [debug, setDebug] = useState<DebugState | null>(null);
+  const [dumps, setDumps] = useState<DumpFile[]>([]);
+  const [overlayVisible, setOverlayVisible] = useState(false);
+  const [busy, setBusy] = useState<BusyAction>(null);
+
+  // 事件回调里读取最新设置值
+  const uiThemeRef = useRef<UiTheme>("light");
+  const fontSizeRef = useRef(14);
+  const autoUpdateRef = useRef(false);
+  const debugRef = useRef<DebugState | null>(null);
+  const wallpaperRef = useRef<string | null>(null);
+
+  const loadUiSettings = useCallback((next: UiSettings) => {
+    uiThemeRef.current = next.theme;
+    fontSizeRef.current = next.fontSize;
+    autoUpdateRef.current = next.autoUpdate;
+    setUiThemeState(next.theme);
+    setFontSizeState(next.fontSize);
+    setAutoUpdateState(next.autoUpdate);
+  }, []);
+
+  /** 采样壁纸标题栏区域亮度，决定标题栏用深色还是浅色图标 */
+  const refreshTitlebarTone = useCallback(() => {
+    if (!wallpaperRef.current) {
+      setTitlebarLight(false);
+      return;
+    }
+    api
+      .wallpaperTitlebarLight()
+      .then(setTitlebarLight)
+      .catch(() => setTitlebarLight(false));
+  }, []);
+
+  // 事件回调里读取最新路径；用 effect 同步而非渲染期写 ref（并发渲染安全）
+  const pathRef = useRef(path);
+  useEffect(() => {
+    pathRef.current = path;
+  }, [path]);
+
+  const push = useCallback((text: string, level: LogLevel = "info") => {
+    appendLogLines([text], level);
+  }, []);
+
+  const pushMany = useCallback((lines: string[], level: LogLevel = "info") => {
+    appendLogLines(lines, level);
+  }, []);
+
+  const clearLogs = useCallback(() => {
+    clearLogStore();
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const next = await api.status();
+      setStatus((prev) => (sameStatus(prev, next) ? prev : next));
+    } catch (error) {
+      push(toErrorMessage(error), "error");
+    }
+  }, [push]);
+
+  const loadMods = useCallback(async (gameRoot: string) => {
+    if (!gameRoot) {
+      setMods([]);
+      return;
+    }
+    try {
+      setMods(await api.listMods(gameRoot));
+    } catch {
+      setMods([]);
+    }
+  }, []);
+
+  const refreshMods = useCallback(() => loadMods(pathRef.current), [loadMods]);
+
+  const run = useCallback(async (label: BusyAction, task: () => Promise<void>) => {
+    setBusy(label);
+    try {
+      await task();
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+
+  /** 读取 d3dx.ini 调试开关状态（未安装/未选目录时为 null） */
+  const refreshDebug = useCallback(async () => {
+    const gameRoot = pathRef.current.trim();
+    if (!gameRoot) {
+      debugRef.current = null;
+      setDebug(null);
+      return;
+    }
+    try {
+      const next = await api.getDebugState(gameRoot);
+      debugRef.current = next;
+      setDebug(next);
+    } catch {
+      debugRef.current = null;
+      setDebug(null);
+    }
+  }, []);
+
+  // 目录校验通过即刷新调试状态（覆盖启动/检测/浏览所有来源）
+  useEffect(() => {
+    if (pathValid === true) {
+      void refreshDebug();
+    } else {
+      debugRef.current = null;
+      setDebug(null);
+    }
+  }, [path, pathValid, refreshDebug]);
+
+  const toggleDebug = useCallback(
+    (option: DebugOption) => {
+      return run("debug", async () => {
+        const gameRoot = pathRef.current.trim();
+        if (!gameRoot) {
+          return;
+        }
+        const current = debugRef.current;
+        const next = !(option === "hunting" ? current?.hunting : current?.logging);
+        try {
+          const state = await api.setDebugOption(gameRoot, option, next);
+          debugRef.current = state;
+          setDebug(state);
+          push(
+            option === "hunting"
+              ? `狩猎模式已${next ? "开启" : "关闭"}（重启游戏后生效）`
+              : `详细日志已${next ? "开启" : "关闭"}（重启游戏后生效）`,
+            "ok",
+          );
+        } catch (error) {
+          push(toErrorMessage(error), "error");
+        }
+      });
+    },
+    [run, push],
+  );
+
+  /** ShaderFixes dump 列表（随目录校验刷新） */
+  const refreshDumps = useCallback(async () => {
+    const gameRoot = pathRef.current.trim();
+    if (!gameRoot) {
+      setDumps([]);
+      return;
+    }
+    try {
+      setDumps(await api.listDumps(gameRoot));
+    } catch {
+      setDumps([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (pathValid === true) {
+      void refreshDumps();
+    } else {
+      setDumps([]);
+    }
+  }, [path, pathValid, refreshDumps]);
+
+  const saveModelNote = useCallback(
+    (file: string, note: string) => {
+      return run("note", async () => {
+        const gameRoot = pathRef.current.trim();
+        if (!gameRoot) {
+          return;
+        }
+        try {
+          setDumps(await api.saveModelNote(gameRoot, file, note));
+          push(`已为 ${file} 备注为「${note}」并创建归档文件夹`, "ok");
+        } catch (error) {
+          push(`保存备注失败: ${toErrorMessage(error)}`, "error");
+        }
+      });
+    },
+    [run, push],
+  );
+
+  /** 显隐调试悬浮窗 */
+  const toggleOverlay = useCallback(() => {
+    return api
+      .toggleOverlay()
+      .then(setOverlayVisible)
+      .catch((error: unknown) => {
+        push(`悬浮窗操作失败: ${toErrorMessage(error)}`, "warn");
+      });
+  }, [push]);
+
+  // 悬浮窗自身隐藏时同步主窗口开关状态（Rust 侧广播显隐事件）
+  useEffect(() => {
+    if (!isTauri) {
+      return;
+    }
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<boolean>(OVERLAY_VISIBILITY_EVENT, (event) => {
+      setOverlayVisible(event.payload);
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // 输入停止后校验目录
+  useEffect(() => {
+    const value = path.trim();
+    if (!value) {
+      setPathValid(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      api
+        .validateGameRoot(value)
+        .then(setPathValid)
+        .catch(() => setPathValid(null));
+    }, VALIDATE_DEBOUNCE);
+    return () => window.clearTimeout(timer);
+  }, [path]);
+
+  // 启动初始化：StrictMode 下只跑一次，appInfo 与 status 并行拉取
+  const bootstrapped = useRef(false);
+  useEffect(() => {
+    if (bootstrapped.current) {
+      return;
+    }
+    bootstrapped.current = true;
+
+    void (async () => {
+      // 浏览器预览（无 Tauri 运行时）只提示一次，不发起 IPC 调用
+      if (!isTauri) {
+        push(PREVIEW_NOTICE, "warn");
+        return;
+      }
+
+      const [appInfo, current, wallpaperPath, ui, launch, inject, channel, channels] =
+        await Promise.all([
+        api.appInfo().catch((error: unknown) => {
+          push(toErrorMessage(error), "error");
+          return null;
+        }),
+        api.status().catch((error: unknown) => {
+          push(toErrorMessage(error), "error");
+          return null;
+        }),
+        api.getWallpaper().catch(() => null),
+        api.getUiSettings().catch(() => null),
+        api.getLaunchSettings().catch(() => null),
+        api.getInjectMode().catch(() => null),
+        api.getChannel().catch(() => "taptap"),
+        api.listChannels().catch(() => []),
+      ]);
+
+      if (launch) {
+        setLaunchModeState(launch.mode);
+        setLaunchTimeoutState(launch.timeout);
+      }
+      setChannelState(channel);
+      setChannelsList(channels.map(([id, name]) => ({ id, name })));
+      if (inject === "hook" || inject === "direct") {
+        setInjectModeState(inject);
+      }
+
+      wallpaperRef.current = wallpaperPath;
+      setWallpaper(wallpaperPath);
+      refreshTitlebarTone();
+      if (ui) {
+        loadUiSettings(ui);
+        // 自动更新开启时后台检查并静默更新 3DMigoto
+        if (ui.autoUpdate) {
+          autoUpdateFlow();
+        }
+      }
+
+      if (appInfo) {
+        setInfo(appInfo);
+        push(`APManager v${appInfo.version} 已启动`, "ok");
+        if (!appInfo.resourcesOk) {
+          push("未找到随包的 Resources\\Loader，安装功能不可用", "warn");
+        }
+      }
+
+      if (current) {
+        setStatus(current);
+        if (current.gamePath) {
+          setPath(current.gamePath);
+          push(`已载入上次路径: ${current.gamePath}`);
+          await loadMods(current.gamePath);
+          return;
+        }
+      }
+
+      // 无历史路径时自动检测一次
+      try {
+        const found = await api.detectGame();
+        if (found) {
+          setPath(found);
+          push(`自动检测到游戏目录: ${found}`, "ok");
+          await loadMods(found);
+        } else {
+          push("未自动检测到游戏，请点击 [自动检测] 或 [浏览…] 手动定位", "warn");
+        }
+      } catch (error) {
+        push(toErrorMessage(error), "error");
+      }
+    })();
+  }, [push, loadMods]);
+
+  // 状态轮询：页面不可见时跳过，重新可见时立即补一次
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden && isTauri) {
+        void refreshStatus();
+      }
+    }, STATUS_INTERVAL);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && isTauri) {
+        void refreshStatus();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [refreshStatus]);
+
+  const detect = useCallback(() => {
+    return run("detect", async () => {
+      try {
+        const found = await api.detectGame();
+        if (!found) {
+          push("未检测到游戏，请手动选择 AzurPromilia.exe 所在目录", "warn");
+          return;
+        }
+        setPath(found);
+        await api.saveGamePath(found).catch(() => undefined);
+        push(`检测到游戏目录: ${found}`, "ok");
+        await refreshStatus();
+        await loadMods(found);
+      } catch (error) {
+        push(toErrorMessage(error), "error");
+      }
+    });
+  }, [run, push, refreshStatus, loadMods]);
+
+  const browse = useCallback(() => {
+    return run("browse", async () => {
+      try {
+        const picked = await api.pickGameFolder(pathRef.current);
+        if (!picked) {
+          return;
+        }
+        setPath(picked);
+        await api.saveGamePath(picked).catch(() => undefined);
+        push(`已选择目录: ${picked}`);
+        await refreshStatus();
+        await loadMods(picked);
+      } catch (error) {
+        push(toErrorMessage(error), "error");
+      }
+    });
+  }, [run, push, refreshStatus, loadMods]);
+
+  const install = useCallback(() => {
+    return run("install", async () => {
+      const gameRoot = pathRef.current.trim();
+      if (!gameRoot) {
+        push("请先选择游戏目录", "warn");
+        return;
+      }
+      try {
+        const lines = await api.install(gameRoot);
+        pushMany(lines, "ok");
+        await refreshStatus();
+        await loadMods(gameRoot);
+        void refreshDebug();
+      } catch (error) {
+        push(`安装失败: ${toErrorMessage(error)}`, "error");
+      }
+    });
+  }, [run, push, pushMany, refreshStatus, loadMods, refreshDebug]);
+
+  const uninstall = useCallback(() => {
+    return run("uninstall", async () => {
+      const gameRoot = pathRef.current.trim();
+      if (!gameRoot) {
+        push("请先选择游戏目录", "warn");
+        return;
+      }
+      try {
+        const lines = await api.uninstall(gameRoot);
+        pushMany(lines, "ok");
+        await refreshStatus();
+        await loadMods(gameRoot);
+        void refreshDebug();
+      } catch (error) {
+        push(`卸载失败: ${toErrorMessage(error)}`, "error");
+      }
+    });
+  }, [run, push, pushMany, refreshStatus, loadMods, refreshDebug]);
+
+  /**
+   * 启动游戏
+   *
+   * 注入 3DMigoto 后启动，游戏退出后自动还原本版。
+   */
+  const launchGame = useCallback(
+    () => {
+      return run("launch", async () => {
+        const gameRoot = pathRef.current.trim();
+        if (!gameRoot) {
+          push("请先选择游戏目录", "warn");
+          return;
+        }
+        push("正在启动游戏（注入 3DMigoto）", "info");
+        try {
+          const outcome = await api.launchGame(gameRoot);
+          pushMany(outcome.lines, "ok");
+          if (outcome.hint) {
+            push(outcome.hint, "warn");
+          }
+          await refreshStatus();
+        } catch (error) {
+          push(`启动失败: ${toErrorMessage(error)}`, "error");
+        }
+      });
+    },
+    [run, push, pushMany, refreshStatus],
+  );
+
+  /** 取消注入：清掉注入状态并清理旧版残留 */
+  const restoreLoader = useCallback(() => {
+    return run("restore", async () => {
+      const gameRoot = pathRef.current.trim();
+      if (!gameRoot) {
+        push("请先选择游戏目录", "warn");
+        return;
+      }
+      try {
+        pushMany(await api.restoreLoader(gameRoot), "ok");
+        await refreshStatus();
+      } catch (error) {
+        push(`取消注入失败: ${toErrorMessage(error)}`, "error");
+      }
+    });
+  }, [run, push, pushMany, refreshStatus]);
+
+  /** 在桌面创建「快速启动」快捷方式（双击即自动执行启动注入） */
+  const createDesktopShortcut = useCallback(() => {
+    return run("shortcut", async () => {
+      try {
+        const target = await api.createDesktopShortcut();
+        push(`已在桌面创建快捷方式：${target}`, "ok");
+        push("双击快捷方式会打开 APManager 并自动执行「启动游戏」", "info");
+      } catch (error) {
+        push(`创建快捷方式失败: ${toErrorMessage(error)}`, "error");
+      }
+    });
+  }, [run, push]);
+
+  // 桌面快捷方式带 --launch 启动：Rust 侧发事件，这里自动执行「启动游戏」
+  useEffect(() => {
+    if (!isTauri) {
+      return;
+    }
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen("auto-launch", () => {
+      void launchGame();
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [launchGame]);
+
+  /** 保存启动方式 / 超时（本地立即生效 + 异步持久化） */
+  const updateLaunchSettings = useCallback(
+    (next: LaunchSettings) => {
+      setLaunchModeState(next.mode);
+      setLaunchTimeoutState(next.timeout);
+      api.setLaunchSettings(next.mode, next.timeout).catch((error: unknown) => {
+        push(`保存启动设置失败: ${toErrorMessage(error)}`, "warn");
+      });
+    },
+    [push],
+  );
+
+  /** 切换分发渠道（TapTap / 官方启动器），影响启动参数与平台进程 */
+  const updateChannel = useCallback(
+    (id: string) => {
+      setChannelState(id);
+      api.setChannel(id).catch((error: unknown) => {
+        push(`保存渠道失败: ${toErrorMessage(error)}`, "warn");
+      });
+    },
+    [push],
+  );
+
+  /** 保存注入方式（Direct / Hook），下次启动生效 */
+  const updateInjectMode = useCallback(
+    (mode: InjectMode) => {
+      setInjectModeState(mode);
+      api.setInjectMode(mode).catch((error: unknown) => {
+        push(`保存注入方式失败: ${toErrorMessage(error)}`, "warn");
+      });
+    },
+    [push],
+  );
+
+  const toggleMod = useCallback(
+    (name: string) => {
+      return run("toggle", async () => {
+        const gameRoot = pathRef.current.trim();
+        if (!gameRoot) {
+          return;
+        }
+        try {
+          setMods(await api.toggleMod(gameRoot, name));
+          push(`已切换: ${name}`, "ok");
+        } catch (error) {
+          push(`切换失败: ${toErrorMessage(error)}`, "error");
+        }
+      });
+    },
+    [run, push],
+  );
+
+  const openModsDir = useCallback(() => {
+    const gameRoot = pathRef.current.trim();
+    if (!gameRoot) {
+      push("请先选择游戏目录", "warn");
+      return Promise.resolve();
+    }
+    return api.openModsDir(gameRoot).catch((error) => {
+      push(toErrorMessage(error), "warn");
+    });
+  }, [push]);
+
+  const openShaderFixesDir = useCallback(() => {
+    const gameRoot = pathRef.current.trim();
+    if (!gameRoot) {
+      push("请先选择游戏目录", "warn");
+      return Promise.resolve();
+    }
+    return api.openShaderFixesDir(gameRoot).catch((error) => {
+      push(toErrorMessage(error), "warn");
+    });
+  }, [push]);
+
+  const openGameDir = useCallback(() => {
+    const gameRoot = pathRef.current.trim();
+    if (!gameRoot) {
+      push("请先选择游戏目录", "warn");
+      return Promise.resolve();
+    }
+    return api.openFolder(gameRoot).catch((error) => {
+      push(toErrorMessage(error), "warn");
+    });
+  }, [push]);
+
+  const openExternal = useCallback((url: string) => {
+    return api.openExternal(url).catch(() => undefined);
+  }, []);
+
+  const chooseWallpaper = useCallback(() => {
+    return run("wallpaper", async () => {
+      try {
+        const picked = await api.pickWallpaper();
+        if (!picked) {
+          return;
+        }
+        await api.setWallpaper(picked);
+        wallpaperRef.current = picked;
+        setWallpaper(picked);
+        refreshTitlebarTone();
+        push("已更新背景图", "ok");
+      } catch (error) {
+        push(toErrorMessage(error), "warn");
+      }
+    });
+  }, [run, push]);
+
+  const clearWallpaper = useCallback(() => {
+    return run("wallpaper", async () => {
+      try {
+        await api.setWallpaper(null);
+        wallpaperRef.current = null;
+        setWallpaper(null);
+        setTitlebarLight(false);
+        push("已恢复默认背景");
+      } catch (error) {
+        push(toErrorMessage(error), "warn");
+      }
+    });
+  }, [run, push]);
+
+  /** 本地立即生效 + 异步持久化 */
+  const applyUiSettings = useCallback(
+    (next: UiSettings) => {
+      loadUiSettings(next);
+      api
+        .setUiSettings(next.theme, next.fontSize, next.autoUpdate)
+        .catch((error: unknown) => {
+          push(`保存界面设置失败: ${toErrorMessage(error)}`, "warn");
+        });
+    },
+    [loadUiSettings, push],
+  );
+
+  const setUiTheme = useCallback(
+    (theme: UiTheme) => {
+      applyUiSettings({
+        theme,
+        fontSize: fontSizeRef.current,
+        autoUpdate: autoUpdateRef.current,
+      });
+    },
+    [applyUiSettings],
+  );
+
+  const setFontSize = useCallback(
+    (size: number) => {
+      applyUiSettings({ theme: uiThemeRef.current, fontSize: size, autoUpdate: autoUpdateRef.current });
+    },
+    [applyUiSettings],
+  );
+
+  const setAutoUpdate = useCallback(
+    (enabled: boolean) => {
+      applyUiSettings({ theme: uiThemeRef.current, fontSize: fontSizeRef.current, autoUpdate: enabled });
+      push(enabled ? "已开启 3DMigoto 自动更新" : "已关闭 3DMigoto 自动更新");
+    },
+    [applyUiSettings, push],
+  );
+
+  /** 检查 3DMigoto 更新（手动） */
+  const checkLoaderUpdate = useCallback(() => {
+    return run("update", async () => {
+      try {
+        const info = await api.checkLoaderUpdate();
+        setLoaderUpdate(info);
+        if (info.hasUpdate) {
+          push(`发现 3DMigoto 新版本: ${info.latest}（当前 ${info.current}），可在设置中更新`, "warn");
+        } else {
+          push(`3DMigoto 已是最新版本 ${info.current}`, "ok");
+        }
+      } catch (error) {
+        push(`检查更新失败: ${toErrorMessage(error)}`, "error");
+      }
+    });
+  }, [run, push]);
+
+  /** 执行 3DMigoto 在线更新 */
+  const performLoaderUpdate = useCallback(() => {
+    return run("update", async () => {
+      try {
+        const lines = await api.updateLoader();
+        pushMany(lines, "ok");
+        const info = await api.checkLoaderUpdate().catch(() => null);
+        if (info) {
+          setLoaderUpdate(info);
+        }
+      } catch (error) {
+        push(`更新 3DMigoto 失败: ${toErrorMessage(error)}`, "error");
+      }
+    });
+  }, [run, push, pushMany]);
+
+  /** 自动更新流程：启动时后台检查并静默更新 */
+  const autoUpdateFlow = useCallback(() => {
+    void (async () => {
+      try {
+        const info = await api.checkLoaderUpdate();
+        setLoaderUpdate(info);
+        if (!info.hasUpdate) {
+          return;
+        }
+        push(`发现 3DMigoto 新版本 ${info.latest}，正在自动更新…`, "warn");
+        const lines = await api.updateLoader();
+        pushMany(lines, "ok");
+        const refreshed = await api.checkLoaderUpdate().catch(() => null);
+        if (refreshed) {
+          setLoaderUpdate(refreshed);
+        }
+      } catch (error) {
+        push(`自动检查更新失败: ${toErrorMessage(error)}`, "warn");
+      }
+    })();
+  }, [push, pushMany]);
+
+  return {
+    info,
+    status,
+    mods,
+    path,
+    pathValid,
+    busy,
+    setPath,
+    clearLogs,
+    refreshMods,
+    detect,
+    browse,
+    install,
+    uninstall,
+    launchGame,
+    restoreLoader,
+    createDesktopShortcut,
+    launchMode,
+    launchTimeout,
+    channel,
+    channels,
+    injectMode,
+    updateLaunchSettings,
+    updateChannel,
+    updateInjectMode,
+    toggleMod,
+    openModsDir,
+    openShaderFixesDir,
+    openGameDir,
+    openExternal,
+    wallpaper,
+    titlebarLight,
+    chooseWallpaper,
+    clearWallpaper,
+    uiTheme,
+    fontSize,
+    autoUpdate,
+    setUiTheme,
+    setFontSize,
+    setAutoUpdate,
+    loaderUpdate,
+    checkLoaderUpdate,
+    performLoaderUpdate,
+    debug,
+    toggleDebug,
+    dumps,
+    refreshDumps,
+    saveModelNote,
+    overlayVisible,
+    toggleOverlay,
+  };
+}

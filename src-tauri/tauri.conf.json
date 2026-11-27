@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "APManager",
+  "version": "1.0.0",
+  "identifier": "APManager",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "APManager · 蓝色星原：旅谣 Model Importer",
+        "width": 1080,
+        "height": 720,
+        "minWidth": 940,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true,
+        "decorations": false,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
+    },
+    "withGlobalTauri": false
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "category": "Utility",
+    "copyright": "APManager (加载器基于 XXMI Libs / 3DMigoto fork, GPL)",
+    "shortDescription": "蓝色星原：旅谣 Model Importer",
+    "longDescription": "本地 mod 管理器，加载器基于 3DMigoto fork，以进程注入方式加载，游戏目录保持原版。仅供本地学习研究，请自行评估反作弊风险。",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "resources": ["../Resources"]
+  }
+}
