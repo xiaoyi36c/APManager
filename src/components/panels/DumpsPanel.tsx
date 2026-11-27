@@ -56,7 +56,7 @@ export const DumpsPanel = memo(function DumpsPanel({
             {dumps.length === 0 ? "还没有抓取记录" : "没有匹配的文件"}
           </p>
           <p className="panel-empty-hint">
-            {dumps.length === 0 ? "游戏内开启狩猎模式后 dump，再点右上角刷新" : "换个关键词试试"}
+            {dumps.length === 0 ? "游戏内 dump 后点刷新" : "换个关键词试试"}
           </p>
         </div>
       ) : (

@@ -143,10 +143,10 @@ function MainWindow() {
         algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
           borderRadius: 10,
-          colorPrimary: dark ? "#79a7ff" : "#315efb",
-          colorInfo: dark ? "#79a7ff" : "#315efb",
+          colorPrimary: dark ? "#6cb0ff" : "#2f7bff",
+          colorInfo: dark ? "#6cb0ff" : "#2f7bff",
           colorText: dark ? "#e8ecf4" : "#182033",
-          colorBgBase: dark ? "#141923" : "#ffffff",
+          colorBgBase: dark ? "#1c2433" : "#ffffff",
           controlHeight: 36,
           fontSize: launcher.fontSize,
           fontFamily: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif',

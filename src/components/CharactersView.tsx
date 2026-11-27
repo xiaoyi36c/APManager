@@ -2,6 +2,7 @@ import { memo, useMemo } from "react";
 
 import { ModList } from "./ModList";
 import { displayModName, characterFolder } from "../lib/modGroup";
+import { folderLabel } from "../lib/characters";
 import type { BusyAction, ModItem } from "../types";
 
 interface CharactersViewProps {
@@ -47,12 +48,19 @@ export const CharactersView = memo(function CharactersView({
       <header className="page-heading">
         <div>
           <h1>角色与模型</h1>
-          <p>浏览已安装的 Mod，按需启用或停用。</p>
         </div>
         <span className="page-heading-meta">{visible.length} / {mods.length} 项</span>
       </header>
       <ModList
         mods={visible}
+        title={
+          selectedFolder
+            ? folderLabel(selectedFolder)
+            : query.trim()
+              ? "搜索结果"
+              : "全部模型"
+        }
+        total={visible.length}
         busy={busy}
         onToggle={onToggle}
         onRefresh={onRefresh}

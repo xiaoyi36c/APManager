@@ -76,7 +76,7 @@ export function useLauncher() {
   const [path, setPath] = useState("");
   const [pathValid, setPathValid] = useState<boolean | null>(null);
   const [wallpaper, setWallpaper] = useState<string | null>(null);
-  const [uiTheme, setUiThemeState] = useState<UiTheme>("light");
+  const [uiTheme, setUiThemeState] = useState<UiTheme>("dark");
   const [fontSize, setFontSizeState] = useState(14);
   const [autoUpdate, setAutoUpdateState] = useState(false);
   const [developer, setDeveloperState] = useState(false);
@@ -99,7 +99,7 @@ export function useLauncher() {
   const [busy, setBusy] = useState<BusyAction>(null);
 
   // 事件回调里读取最新设置值
-  const uiThemeRef = useRef<UiTheme>("light");
+  const uiThemeRef = useRef<UiTheme>("dark");
   const fontSizeRef = useRef(14);
   const autoUpdateRef = useRef(false);
   const developerRef = useRef(false);

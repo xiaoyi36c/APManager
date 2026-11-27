@@ -8,6 +8,10 @@ import type { BusyAction, ModItem } from "../types";
 interface ModListProps {
   mods: ModItem[];
   busy: BusyAction;
+  /** 卡片标题：全部模型 / 选中角色 / 搜索结果 */
+  title: string;
+  /** 标题后显示的数量（已按目录与关键词过滤） */
+  total: number;
   onToggle: (name: string) => void;
   onRefresh: () => void;
   onOpenFolder: () => void;
@@ -17,6 +21,8 @@ interface ModListProps {
 export const ModList = memo(function ModList({
   mods,
   busy,
+  title,
+  total,
   onToggle,
   onRefresh,
   onOpenFolder,
@@ -24,10 +30,9 @@ export const ModList = memo(function ModList({
   return (
     <Card
       className="content-card mod-list-card"
-      title={`全部模型（${mods.length}）`}
+      title={`${title}（${total}）`}
       extra={
         <Button
-          type="text"
           size="small"
           icon={<ReloadOutlined aria-hidden="true" />}
           onClick={onRefresh}
@@ -69,7 +74,7 @@ export const ModList = memo(function ModList({
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={null} />
             <p className="fill-empty-title">Mods 目录还是空的</p>
             <p className="fill-empty-hint">
-              按 Mods\角色_角色名\ 归档（场景_ / 武器_ 同理）：mod 的 .ini 与配套资源放对应目录里
+              按 Mods\角色_角色名\ 归档（场景_ / 武器_ 同理）
             </p>
           </div>
         ) : (
@@ -118,13 +123,13 @@ export const ModList = memo(function ModList({
         style={{
           flexShrink: 0,
           padding: "10px 16px 12px",
-          borderTop: "1px solid rgba(5,5,5,0.06)",
+          borderTop: "1px solid var(--hairline)",
         }}
       >
         <Button block icon={<FolderOpenOutlined aria-hidden="true" />} onClick={onOpenFolder}>
           打开 Mods 目录
         </Button>
-        <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0, fontSize: 11 }}>
+        <Typography.Paragraph style={{ marginTop: 8, marginBottom: 0, fontSize: 11, color: "var(--muted)" }}>
           停用 = 加 DISABLED_ 前缀，游戏内按 F10 重载配置。
         </Typography.Paragraph>
       </div>

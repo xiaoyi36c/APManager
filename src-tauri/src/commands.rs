@@ -155,7 +155,7 @@ pub struct UiSettings {
 pub fn get_ui_settings(app: AppHandle) -> UiSettings {
     let cfg = config::load(&app);
     UiSettings {
-        theme: cfg.theme.unwrap_or_else(|| "light".to_string()),
+        theme: cfg.theme.unwrap_or_else(|| "dark".to_string()),
         font_size: cfg.font_size.unwrap_or(14),
         auto_update: cfg.auto_update.unwrap_or(false),
         developer: cfg.developer_mode.unwrap_or(false),

@@ -57,13 +57,12 @@ export function DumpsView({
       <header className="page-heading">
         <div>
           <h1>资源抓取</h1>
-          <p>整理游戏内抓取的 Shader 与贴图，并添加归档备注。</p>
         </div>
         <span className="page-heading-meta">{dumps.length} 个文件</span>
       </header>
       <Card
         className="page-fill content-card"
-        title={`资源抓取（${narrowed ? `${visible.length}/${dumps.length}` : dumps.length}）`}
+        title={`抓取记录（${narrowed ? `${visible.length}/${dumps.length}` : dumps.length}）`}
         extra={
           <Space size={8}>
             <Button
@@ -83,11 +82,6 @@ export function DumpsView({
           </Space>
         }
       >
-        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 12 }}>
-          游戏内开启狩猎模式后，按 dump 快捷键抓取的模型 shader（.txt）与贴图（.dds）会落在
-          ShaderFixes\；为它们添加备注会自动创建同名归档文件夹。
-        </Typography.Paragraph>
-
         {visible.length === 0 ? (
           <div className="fill-empty">
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={null} />

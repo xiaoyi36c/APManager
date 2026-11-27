@@ -177,7 +177,7 @@ export const GameCard = memo(function GameCard({
           {hint.text}
         </Typography.Text>
 
-        <Space wrap style={{ rowGap: 8 }}>
+        <div className="set-actions">
           <Button
             type="primary"
             onClick={onInstall}
@@ -227,16 +227,23 @@ export const GameCard = memo(function GameCard({
           >
             卸载
           </Button>
-          <Button type="text" onClick={onOpenMod} disabled={!hasPath}>
-            Mods 目录
-          </Button>
-          <Button type="text" onClick={onOpenShaderFixes} disabled={!hasPath}>
-            ShaderFixes
-          </Button>
-          <Button type="text" onClick={onOpenGameDir} disabled={!hasPath}>
-            游戏目录
-          </Button>
-        </Space>
+          <div className="set-actions set-actions-end">
+            <Button
+              type="text"
+              icon={<FolderOpenOutlined aria-hidden="true" />}
+              onClick={onOpenMod}
+              disabled={!hasPath}
+            >
+              Mods
+            </Button>
+            <Button type="text" onClick={onOpenShaderFixes} disabled={!hasPath}>
+              ShaderFixes
+            </Button>
+            <Button type="text" onClick={onOpenGameDir} disabled={!hasPath}>
+              游戏目录
+            </Button>
+          </div>
+        </div>
       </Space>
     </Card>
   );

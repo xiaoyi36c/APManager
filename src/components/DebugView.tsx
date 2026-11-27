@@ -75,7 +75,6 @@ export const DebugView = memo(function DebugView({
       <header className="page-heading">
         <div>
           <h1>调试工具</h1>
-          <p>控制狩猎、日志与游戏内快捷操作。</p>
         </div>
         <span className={`page-heading-state${gameRunning ? " is-active" : ""}`}>
           <span aria-hidden="true" />

@@ -40,7 +40,6 @@ export const LogsView = memo(function LogsView({
       <header className="page-heading">
         <div>
           <h1>运行日志</h1>
-          <p>查看加载、注入与文件操作的实时记录。</p>
         </div>
         <span className="page-heading-meta">{visible.length} 条记录</span>
       </header>

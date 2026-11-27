@@ -20,6 +20,7 @@ import type {
   PatcherRun,
   Status,
 } from "../types";
+import homeVideo from "../assets/home-bg.mp4";
 
 interface HomeViewProps {
   /** 深色背景（自定义壁纸或深色主题），文字用浅色 */
@@ -159,13 +160,7 @@ export function HomeView({
     }
   }, [loaderUpdate, flash]);
 
-  // 就绪态不显示副标题，保持画面干净；仅需要引导时给出说明
-  const subtitle = !status.installed
-    ? "点「启动游戏」会自动准备加载器并启动，也可以先点「准备加载器」。"
-    : status.legacyResident
-      ? "游戏目录里还留着旧版加载器（正常启动也会加载），到「设置」点「重新准备」即可撤出。"
-      : null;
-
+  // 就绪态不显示副标题，保持画面干净
   const runMenu = (key: string) => {
     if (key === "update") {
       flash("正在检查更新…", "processing", 15000);
@@ -198,104 +193,84 @@ export function HomeView({
 
   const currentStatus = hint ?? runtime;
 
-  return (
-    <div className={`home-page${onDark ? " on-dark" : ""}`}>
-      <div className="home-main">
-        <section className="home-intro" aria-labelledby="home-title">
-          <p className="home-kicker">
-            <span className="home-kicker-mark" aria-hidden="true">AP</span>
-            <span>Azur Promilia Model Importer</span>
-          </p>
-          <h1 id="home-title">
-            蓝色星原：旅谣
-            <span>模组工作台</span>
-          </h1>
-          <p className="home-lead">模型管理、资源抓取与运行调试，集中在一个轻量桌面工作台。</p>
+  // 无自定义壁纸时用官方视频做全屏背景（按深色画面处理文字配色）
+  const videoOn = badge === "plain";
+  const onDarkTone = videoOn || onDark;
 
-          <div className="home-runtime" aria-live="polite" aria-atomic="true">
-            <span className="home-runtime-dot" data-tone={currentStatus.color} aria-hidden="true" />
-            <div>
-              <span className="home-runtime-label">当前状态</span>
-              <strong>{currentStatus.text}</strong>
-            </div>
-          </div>
-          {subtitle && <p className="home-subtitle">{subtitle}</p>}
-        </section>
+  const gameLine = status.gameRunning
+    ? "游戏运行中"
+    : gameMissing
+      ? diskShort
+        ? "磁盘空间不足，请更换安装目录"
+        : `包体约 ${fmtSize(patcherCheck?.packageSize ?? 0)}`
+      : gameOutdated
+        ? diskShort
+          ? "磁盘空间不足，请先释放空间"
+          : `新版本 ${patcherCheck?.releaseVersionName ?? ""}`
+        : null;
+
+  return (
+    <div className={`home-page${onDarkTone ? " on-dark" : ""}${videoOn ? " home-video-on" : ""}`}>
+      {videoOn && (
+        <video className="home-video" autoPlay muted loop playsInline aria-hidden="true">
+          <source src={homeVideo} type="video/mp4" />
+        </video>
+      )}
+
+      <header className="home-intro" aria-labelledby="home-title">
+        <p className="home-kicker">
+          <span className="home-kicker-mark" aria-hidden="true">AP</span>
+          <span>Azur Promilia Model Importer</span>
+        </p>
+        <h1 id="home-title">
+          蓝色星原：旅谣
+          <span>模组工作台</span>
+        </h1>
+      </header>
+
+      <div className="home-status" aria-live="polite" aria-atomic="true">
+        <span className="home-runtime-dot" data-tone={currentStatus.color} aria-hidden="true" />
+        <div className="home-status-text">
+          <strong>{currentStatus.text}</strong>
+          {gameLine && <span>{gameLine}</span>}
+        </div>
       </div>
 
-      <section className="home-dock" aria-label="游戏启动操作">
-        {downloading && progress ? (
-          <div className="home-dl">
-            <div className="home-dl-head">
-              <strong>
-                {progress.phase === "verify"
-                  ? "校验中…"
-                  : gameOutdated
-                    ? "更新中"
-                    : "下载中"}
-              </strong>
-              <span className="home-dl-file">{progress.file || "准备中…"}</span>
-              <span className="home-dl-meta">
-                {dlPercent}% · {fmtSize(progress.downloaded)} / {fmtSize(progress.total)} ·{" "}
-                {fmtSpeed(progress.speed)} · 剩余{" "}
-                {fmtEta(progress.total - progress.downloaded, progress.speed)}
-              </span>
-            </div>
-            <div className="home-dl-bar" role="progressbar" aria-valuenow={dlPercent} aria-valuemin={0} aria-valuemax={100}>
-              <span style={{ width: `${dlPercent}%` }} />
-            </div>
-          </div>
-        ) : (
-          <div className="home-dock-copy">
-            <strong>
-              {status.gameRunning
-                ? "游戏正在运行"
-                : gameMissing
-                  ? "还没有安装游戏本体"
-                  : gameOutdated
-                    ? `发现新版本 ${patcherCheck?.releaseVersionName ?? ""}`
-                    : "准备好后就出发"}
-            </strong>
-            <span>
-              {status.gameRunning
-                ? "可在调试页使用游戏内按键与实时工具。"
-                : gameMissing
-                  ? diskShort
-                    ? "目标磁盘空间不足，请更换安装目录。"
-                    : `游戏包体约 ${fmtSize(patcherCheck?.packageSize ?? 0)}，点击「获取游戏」选择安装目录开始下载。`
-                  : gameOutdated
-                    ? diskShort
-                      ? "目标磁盘空间不足，请先释放空间。"
-                      : "点击「更新游戏」下载新版本，已下载的文件会自动跳过。"
-                    : "首次启动会自动准备加载器，游戏目录始终保持原版。"}
-            </span>
-          </div>
-        )}
-        <div className="home-actions">
-          {downloading ? (
-            <>
-              {patcherRun === "paused" ? (
-                <Button
-                  size="large"
-                  type="primary"
-                  icon={<PlayCircleOutlined aria-hidden="true" />}
-                  onClick={onResumeDownload}
-                >
-                  继续
+      <section className="home-actions" aria-label="游戏启动操作">
+        <div className="home-action-row">
+          {downloading && progress ? (
+            <div className="home-dl">
+              <div className="home-dl-head">
+                <strong>
+                  {progress.phase === "verify"
+                    ? "校验中…"
+                    : gameOutdated
+                      ? "更新中"
+                      : "下载中"}
+                </strong>
+                <span className="home-dl-meta">
+                  {dlPercent}% · {fmtSpeed(progress.speed)} · 剩余{" "}
+                  {fmtEta(progress.total - progress.downloaded, progress.speed)}
+                </span>
+              </div>
+              <div className="home-dl-bar" role="progressbar" aria-valuenow={dlPercent} aria-valuemin={0} aria-valuemax={100}>
+                <span style={{ width: `${dlPercent}%` }} />
+              </div>
+              <div className="home-dl-controls">
+                {patcherRun === "paused" ? (
+                  <Button size="large" type="primary" icon={<PlayCircleOutlined />} onClick={onResumeDownload}>
+                    继续
+                  </Button>
+                ) : (
+                  <Button size="large" icon={<PauseCircleOutlined />} onClick={onPauseDownload}>
+                    暂停
+                  </Button>
+                )}
+                <Button size="large" ghost onClick={onCancelDownload}>
+                  取消
                 </Button>
-              ) : (
-                <Button
-                  size="large"
-                  icon={<PauseCircleOutlined aria-hidden="true" />}
-                  onClick={onPauseDownload}
-                >
-                  暂停
-                </Button>
-              )}
-              <Button size="large" ghost={onDark} onClick={onCancelDownload}>
-                取消
-              </Button>
-            </>
+              </div>
+            </div>
           ) : (
             <>
               {(gameMissing || gameOutdated) && (
@@ -307,11 +282,6 @@ export function HomeView({
                   onClick={() => void onDownload()}
                   loading={busy === "download"}
                   disabled={locked && busy !== "download"}
-                  title={
-                    gameMissing
-                      ? "选择安装目录并开始下载游戏本体"
-                      : "下载新版本（已完成的文件自动跳过）"
-                  }
                 >
                   {gameMissing ? "获取游戏" : "更新游戏"}
                 </Button>
@@ -319,15 +289,10 @@ export function HomeView({
               {showInstall && !gameMissing && (
                 <Button
                   size="large"
-                  ghost={onDark}
+                  ghost
                   onClick={onInstall}
                   loading={busy === "install"}
                   disabled={patcherLocked && busy !== "install"}
-                  title={
-                    status.installed
-                      ? "刷新加载器缓存并迁移 Mods / ShaderFixes"
-                      : "准备工作目录（也可直接点「启动游戏」自动完成）"
-                  }
                 >
                   {installLabel}
                 </Button>
@@ -341,11 +306,6 @@ export function HomeView({
                   onClick={onLaunch}
                   loading={busy === "launch"}
                   disabled={patcherLocked}
-                  title={
-                    status.installed
-                      ? "把 3DMigoto 注入游戏进程并启动，游戏目录不落文件"
-                      : "首次启动会自动准备加载器，然后注入 3DMigoto"
-                  }
                 >
                   启动游戏
                 </Button>
@@ -394,27 +354,20 @@ export function HomeView({
             <Button
               size="large"
               shape="circle"
-              ghost={onDark}
+              ghost
+              className="home-more"
               icon={<MoreOutlined aria-hidden="true" />}
               aria-label="更多操作"
               title="更多操作"
             />
           </Dropdown>
         </div>
-      </section>
-
-      <footer className="home-foot">
-        <div
-          className={`home-version${
-            badge === "glass-dark" ? " on-glass" : badge === "glass-light" ? " light-wall" : ""
-          }`}
-        >
+        <div className="home-version">
           <span>APManager {version ?? "—"}</span>
           <span className="sep" aria-hidden="true" />
           <span>3DMigoto {status.loaderVersion || "—"}</span>
         </div>
-        <span className="home-foot-note">进程注入 · 游戏目录保持原版</span>
-      </footer>
+      </section>
     </div>
   );
 }
