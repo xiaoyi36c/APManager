@@ -50,6 +50,8 @@ function MainWindow() {
   const launcher = useLauncher();
   const [view, setView] = useState<View>(initialView);
   const [query, setQuery] = useState("");
+  // 角色页侧栏选中的目录（点二级条目选中，不走搜索框）
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [dumpFilter, setDumpFilter] = useState<DumpFilter>({ kind: "all", file: null });
   const [logFilter, setLogFilter] = useState<LogFilter>("all");
   const [sectionId, setSectionId] = useState<string | null>(null);
@@ -196,6 +198,7 @@ function MainWindow() {
               <SidePanel
                 view={view}
                 query={query}
+                selectedFolder={selectedFolder}
                 mods={launcher.mods}
                 dumps={launcher.dumps}
                 dumpFilter={dumpFilter}
@@ -203,6 +206,7 @@ function MainWindow() {
                 sectionId={sectionId}
                 navEntries={navEntries}
                 onQueryChange={setQuery}
+                onSelectFolder={setSelectedFolder}
                 onDumpFilterChange={setDumpFilter}
                 onLogFilterChange={setLogFilter}
                 onJumpSection={setSectionId}
@@ -255,6 +259,7 @@ function MainWindow() {
                   mods={launcher.mods}
                   busy={launcher.busy}
                   query={query}
+                  selectedFolder={selectedFolder}
                   onToggle={launcher.toggleMod}
                   onRefresh={launcher.refreshMods}
                   onOpenFolder={launcher.openModsDir}

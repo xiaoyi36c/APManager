@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
 
 import { ModList } from "./ModList";
-import { displayModName } from "../lib/modGroup";
+import { displayModName, characterFolder } from "../lib/modGroup";
 import type { BusyAction, ModItem } from "../types";
 
 interface CharactersViewProps {
@@ -9,6 +9,8 @@ interface CharactersViewProps {
   busy: BusyAction;
   /** 侧栏搜索关键字（过滤 Mod 名） */
   query: string;
+  /** 侧栏选中的角色目录（点二级条目选中，不走搜索框） */
+  selectedFolder: string | null;
   onToggle: (name: string) => void;
   onRefresh: () => void;
   onOpenFolder: () => void;
@@ -19,22 +21,26 @@ export const CharactersView = memo(function CharactersView({
   mods,
   busy,
   query,
+  selectedFolder,
   onToggle,
   onRefresh,
   onOpenFolder,
 }: CharactersViewProps) {
   const keyword = query.trim().toLowerCase();
-  const visible = useMemo(
-    () =>
-      keyword
-        ? mods.filter(
-            (mod) =>
-              mod.name.toLowerCase().includes(keyword) ||
-              displayModName(mod.name).toLowerCase().includes(keyword),
-          )
-        : mods,
-    [mods, keyword],
-  );
+  const visible = useMemo(() => {
+    let list = mods;
+    if (selectedFolder) {
+      list = list.filter((mod) => characterFolder(mod.name) === selectedFolder);
+    }
+    if (keyword) {
+      list = list.filter(
+        (mod) =>
+          mod.name.toLowerCase().includes(keyword) ||
+          displayModName(mod.name).toLowerCase().includes(keyword),
+      );
+    }
+    return list;
+  }, [mods, selectedFolder, keyword]);
 
   return (
     <div className="page-wrap page-with-heading">

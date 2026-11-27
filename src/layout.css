@@ -281,15 +281,17 @@
   cursor: pointer;
 }
 
-.panel-group-head:hover {
-  color: var(--panel-fg);
+/* 滚动时分组头吸附在列表顶部（不透明背景遮住底下的条目） */
+.panel-list .panel-group-head,
+.panel-list .panel-item-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-bg);
 }
 
-/* 角色页的分组是列表内的二级标题，和上方「全部模型」拉开一点距离 */
-.panel-group-head.nested {
-  margin-top: 4px;
-  padding-top: 3px;
-  padding-bottom: 3px;
+.panel-group-head:hover {
+  color: var(--panel-fg);
 }
 
 .panel-chevron {

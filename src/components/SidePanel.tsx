@@ -11,7 +11,9 @@ import { displayModName, groupMods } from "../lib/modGroup";
 import type { ModGroup } from "../lib/modGroup";
 import {
   defaultCharacterFolders,
+  findCharacter,
   folderLabel,
+  parseFolder,
 } from "../lib/characters";
 import type { DumpFile, DumpFilter, LogFilter, ModItem, View } from "../types";
 import { DumpsPanel } from "./panels/DumpsPanel";
@@ -41,6 +43,8 @@ const SETTINGS_SECTIONS: PanelSection[] = [
 interface SidePanelProps {
   view: View;
   query: string;
+  /** 角色页侧栏选中的目录（点二级条目选中，不走搜索框） */
+  selectedFolder: string | null;
   mods: ModItem[];
   dumps: DumpFile[];
   dumpFilter: DumpFilter;
@@ -50,6 +54,7 @@ interface SidePanelProps {
   /** 可见导航项（开发者模式关闭时过滤掉抓取 / 调试） */
   navEntries: NavEntry[];
   onQueryChange: (query: string) => void;
+  onSelectFolder: (folder: string | null) => void;
   onDumpFilterChange: (filter: DumpFilter) => void;
   onLogFilterChange: (level: LogFilter) => void;
   onJumpSection: (id: string) => void;
@@ -69,6 +74,7 @@ const SEARCH_PLACEHOLDER: Partial<Record<View, string>> = {
 export const SidePanel = memo(function SidePanel({
   view,
   query,
+  selectedFolder,
   mods,
   dumps,
   dumpFilter,
@@ -76,6 +82,7 @@ export const SidePanel = memo(function SidePanel({
   sectionId,
   navEntries,
   onQueryChange,
+  onSelectFolder,
   onDumpFilterChange,
   onLogFilterChange,
   onJumpSection,
@@ -91,37 +98,53 @@ export const SidePanel = memo(function SidePanel({
     dumps: dumps.length,
   };
 
-  // 角色区常驻目录条目：默认角色目录（Mods\角色_<角色名>\）即使为空也显示，
-  // 其余按 mod 实际所在目录聚合（场景_ / 武器_ / 未收录目录等）
-  const charEntries = useMemo(() => {
+  // 角色区二级菜单：一级 = 前置分类（角色 / 场景 / 武器 / 特效 / 其它，默认收起），
+  // 二级 = 目录条目（只显示中文名）；默认角色目录即使为空也常驻显示
+  const charGroups = useMemo(() => {
+    const defaults = defaultCharacterFolders();
     const found = groupMods(mods);
     const byId = new Map(found.map((group) => [group.id, group]));
-    const entries: ModGroup[] = defaultCharacterFolders().map((id) => ({
+    const entryOf = (id: string): ModGroup => ({
       id,
       label: folderLabel(id),
       mods: byId.get(id)?.mods ?? [],
-    }));
-    for (const group of found) {
-      if (!entries.some((entry) => entry.id === group.id)) {
-        entries.push({ id: group.id, label: folderLabel(group.id), mods: group.mods });
+    });
+    const entries: ModGroup[] = [
+      ...defaults.map(entryOf),
+      ...found.filter((group) => !defaults.includes(group.id)).map((group) => entryOf(group.id)),
+    ];
+
+    // 按前置分类归桶：无前缀但能识别为角色的旧目录归入「角色」，其余进「其它」
+    const order = ["角色", "场景", "武器", "特效"];
+    const buckets = new Map<string, ModGroup[]>();
+    for (const entry of entries) {
+      const { prefix } = parseFolder(entry.id);
+      const key = prefix || (findCharacter(entry.id) ? "角色" : "其它");
+      const list = buckets.get(key);
+      if (list) {
+        list.push(entry);
+      } else {
+        buckets.set(key, [entry]);
       }
     }
-    return entries;
+    const groups = order
+      .filter((prefix) => buckets.has(prefix))
+      .map((prefix) => ({ id: prefix, entries: buckets.get(prefix) ?? [] }));
+    if (buckets.has("其它")) {
+      groups.push({ id: "其它", entries: buckets.get("其它") ?? [] });
+    }
+    return groups;
   }, [mods]);
 
-  // 搜索时：目录名或目录内任一模型命中才显示该条目
-  const visibleEntries = keyword
-    ? charEntries.filter(
-        (entry) =>
-          entry.label.toLowerCase().includes(keyword) ||
-          entry.id.toLowerCase().includes(keyword) ||
-          entry.mods.some(
-            (mod) =>
-              displayModName(mod.name).toLowerCase().includes(keyword) ||
-              mod.name.toLowerCase().includes(keyword),
-          ),
-      )
-    : charEntries;
+  // 搜索时：目录名或目录内任一模型命中的条目才显示，分类自动展开
+  const matchEntry = (entry: ModGroup): boolean =>
+    entry.label.toLowerCase().includes(keyword) ||
+    entry.id.toLowerCase().includes(keyword) ||
+    entry.mods.some(
+      (mod) =>
+        displayModName(mod.name).toLowerCase().includes(keyword) ||
+        mod.name.toLowerCase().includes(keyword),
+    );
 
   const renderNavRow = (key: View) => {
     const entry = navEntries.find((item) => item.key === key);
@@ -184,46 +207,109 @@ export const SidePanel = memo(function SidePanel({
 
       <div className="panel-list">
         {isCharacters ? (
-          <>
-            <button
-              type="button"
-              className={`panel-item${keyword ? "" : " active"}`}
-              onClick={() => onQueryChange("")}
-              aria-current={keyword ? undefined : "page"}
-            >
-              <AppstoreOutlined className="panel-item-icon" aria-hidden="true" />
-              <span className="panel-item-label">全部模型</span>
-              {mods.length > 0 && <span className="panel-item-count">{mods.length}</span>}
-            </button>
+          (() => {
+            // 搜索优先：只要搜索框有词就只显示命中的分组和条目（选中项若命中则高亮）；
+            // 无搜索词时选中目录仍显示全部条目，只高亮选中项并展开其所在分组
+            const selected = selectedFolder;
+            const matched = keyword
+              ? charGroups
+                  .map((group) => ({
+                    ...group,
+                    entries: group.entries.filter(matchEntry),
+                  }))
+                  .filter((group) => group.entries.length > 0)
+              : charGroups;
+            const filtered = selected !== null;
+            return (
+              <>
+                {/* 搜索时只显示命中的分组和条目，隐藏「全部模型」入口 */}
+                {keyword === "" && (
+                  <button
+                    type="button"
+                    className={`panel-item${filtered ? "" : " active"}`}
+                    onClick={() => onSelectFolder(null)}
+                    aria-current={filtered ? undefined : "page"}
+                  >
+                    <AppstoreOutlined className="panel-item-icon" aria-hidden="true" />
+                    <span className="panel-item-label">全部模型</span>
+                    {mods.length > 0 && (
+                      <span className="panel-item-count">{mods.length}</span>
+                    )}
+                  </button>
+                )}
 
-            {visibleEntries.map((entry) => {
-              const active = keyword !== "" && entry.id.toLowerCase() === keyword;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className={`panel-item${active ? " active" : ""}`}
-                  onClick={() => onQueryChange(entry.id)}
-                  title={entry.label}
-                  aria-current={active ? "page" : undefined}
-                >
-                  <span className="panel-item-icon" aria-hidden="true" />
-                  <span className="panel-item-label">{entry.label}</span>
-                  {entry.mods.length > 0 && (
-                    <span className="panel-item-count">{entry.mods.length}</span>
-                  )}
-                </button>
-              );
-            })}
+                {matched.map((group) => {
+                  const key = `chars#${group.id}`;
+                  const containsSelected =
+                    selected !== null && group.entries.some((entry) => entry.id === selected);
+                  // 默认规则：搜索命中或含选中项时展开，平时收起；
+                  // 手动点过分组头后以用户的选择为准（true=展开 / false=收起 / 未点=自动）
+                  const manual = closedGroups[key];
+                  const autoOpen = keyword !== "" || containsSelected;
+                  const open = manual !== undefined ? manual : autoOpen;
+                  const count = group.entries.reduce(
+                    (sum, entry) => sum + entry.mods.length,
+                    0,
+                  );
+                  return (
+                    <div className="panel-group" key={key}>
+                      <button
+                        type="button"
+                        className="panel-item panel-item-group"
+                        onClick={() => {
+                          // 收起分组时清掉该分组内的选中状态，避免过滤仍在生效却看不到选中项
+                          if (open && containsSelected) {
+                            onSelectFolder(null);
+                          }
+                          setClosedGroups((prev) => ({ ...prev, [key]: !open }));
+                        }}
+                        aria-expanded={open}
+                      >
+                        <RightOutlined
+                          className={`panel-chevron${open ? " open" : ""}`}
+                          aria-hidden="true"
+                        />
+                        <span className="panel-item-label">{group.id}</span>
+                        {count > 0 && <span className="panel-item-count">{count}</span>}
+                      </button>
+                      {open &&
+                        group.entries.map((entry) => {
+                          const active = entry.id === selected;
+                          return (
+                            <button
+                              key={entry.id}
+                              type="button"
+                              className={`panel-item${active ? " active" : ""}`}
+                              onClick={() =>
+                                onSelectFolder(entry.id === selected ? null : entry.id)
+                              }
+                              title={entry.label}
+                              aria-current={active ? "page" : undefined}
+                            >
+                              <span className="panel-item-icon" aria-hidden="true" />
+                              <span className="panel-item-label">{entry.label}</span>
+                              {entry.mods.length > 0 && (
+                                <span className="panel-item-count">
+                                  {entry.mods.length}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  );
+                })}
 
-            {keyword !== "" && visibleEntries.length === 0 && (
-              <div className="panel-empty">
-                <InboxOutlined className="panel-empty-icon" aria-hidden="true" />
-                <p className="panel-empty-title">没有匹配的模型 / 场景</p>
-                <p className="panel-empty-hint">换个关键词试试</p>
-              </div>
-            )}
-          </>
+                {keyword !== "" && matched.length === 0 && (
+                  <div className="panel-empty">
+                    <InboxOutlined className="panel-empty-icon" aria-hidden="true" />
+                    <p className="panel-empty-title">没有匹配的模型 / 场景</p>
+                    <p className="panel-empty-hint">换个关键词试试</p>
+                  </div>
+                )}
+              </>
+            );
+          })()
         ) : view === "dumps" ? (
           <DumpsPanel
             dumps={dumps}

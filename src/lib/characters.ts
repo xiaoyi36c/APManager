@@ -75,13 +75,9 @@ export function parseFolder(folder: string): { prefix: string; rest: string } {
   return { prefix: "", rest: folder };
 }
 
-/** 目录的分组标题：命中名册显示「角色_中文名（英文名）」，其余原样 */
+/** 目录的显示名：只显示中文名（当前不支持多语言），未收录目录原样返回 */
 export function folderLabel(folder: string): string {
   const { rest } = parseFolder(folder);
   const character = findCharacter(rest) ?? findCharacter(folder);
-  if (!character) {
-    return folder;
-  }
-  const prefix = folder.startsWith("角色_") ? "角色_" : "";
-  return `${prefix}${character.cn}（${character.en}）`;
+  return character ? character.cn : rest;
 }
