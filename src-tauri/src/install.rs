@@ -282,7 +282,11 @@ fn spawn_game_suspended(
     channel: &Channel,
     log: &mut Vec<String>,
 ) -> Result<(spawn::Child, Option<spawn::Child>), String> {
-    if let Some(launcher) = find_official_launcher(game_root, channel) {
+    // 官网直装版实测不校验父进程，且其 launcher.exe（Electron）清单要求提权，
+    // 非提权挂起创建必失败（os error 740）——跳过父进程伪装，直接挂起启动游戏
+    if channel.id == "official" {
+        log.push("官网直装版不校验父进程，跳过父进程伪装，直接挂起创建游戏".to_string());
+    } else if let Some(launcher) = find_official_launcher(game_root, channel) {
         log.push(format!(
             "尝试父进程伪装启动（假父进程: {}）",
             launcher.display()
@@ -369,38 +373,29 @@ fn try_direct_launch(
     timeout: u64,
     log: &mut Vec<String>,
 ) -> Result<bool, String> {
-    // 1) Hook 模式必须**先**装钩子：进程一创建窗口就会被回调
-    let hook = if inject_mode == InjectMode::Hook {
-        match inject::hook_start(loader_dir, GAME_EXE) {
-            Ok(hook) => Some(hook),
-            Err(e) => {
-                log.push(format!("安装注入钩子失败: {}", e));
-                None
-            }
-        }
-    } else {
-        None
-    };
+    // 1) 配置兼容：旧的 Hook 模式已并入 Direct（原生注入不再需要窗口钩子）
+    if inject_mode == InjectMode::Hook {
+        log.push("Hook 模式已并入 Direct（内置原生注入器不再需要窗口钩子）".to_string());
+    }
 
     // 2) 挂起创建游戏进程（带渠道平台的启动器标记参数 + 父进程伪装）
     let (game, dummy) = spawn_game_suspended(game_root, game_exe, channel, log)?;
     let pid = game.pid;
 
-    if inject_mode == InjectMode::Direct {
-        // 趁游戏主线程还挂着先注入：3DMigoto 必须在游戏创建 D3D11 设备之前挂上钩子，
-        // 也赶在 ACE 内核保护注册前拿到不受限的进程句柄
-        match inject::inject_into(loader_dir, pid) {
-            Ok(line) => log.push(line),
-            Err(e) => log.push(format!("启动前注入未成功，游戏起来后再试: {}", e)),
-        }
-    }
+    // 3) 放行主线程后立即进入「追赶注入」（SSMT4 同款时序）：
+    //    进程一出现就注入（反作弊句柄保护在进程诞生 ~1s 后上线）；
+    //    首进程秒退换代时（2026-11-27 官网版实测：原 pid 秒退、游戏自拉新实例），
+    //    100ms 快速轮询会立即转投新进程抢注入窗口。
+    //    注意不能「等 UnityPlayer 就绪再注入」——那会整段错过窗口。
     game.resume()?;
+    log.push(format!("已放行游戏主线程（pid={}）", pid));
+    log.extend(inject::confirm(loader_dir, inject_mode, inject::CHASE_SECS));
     log.push(format!(
         "已直接启动游戏（pid={}，参数 {}），跳过官方启动器",
         pid, channel.launch_arg
     ));
 
-    // 3) 假父进程延迟退场（SSMT4 同款语义）：SDK 初始化可能仍校验父进程存活，
+    // 4) 假父进程延迟退场（SSMT4 同款语义）：SDK 初始化可能仍校验父进程存活，
     //    之前 resume 后同一秒就杀掉假父，很可能就是伪装启动失败的原因。
     //    后台线程等游戏窗口出现（最长 120 秒）后再终止，不阻塞启动流程
     if let Some(dummy) = dummy {
@@ -414,14 +409,6 @@ fn try_direct_launch(
             "假父进程（pid={}）保活中，待游戏窗口出现后自动终止（SSMT4 同款语义）",
             dummy_pid
         ));
-    }
-
-    // 4) Hook 模式：放行后等钩子在游戏进程里把 dll 送进去
-    if let Some(hook) = hook {
-        match inject::hook_wait(hook, 30) {
-            Ok(line) => log.push(line),
-            Err(e) => log.push(format!("Hook 注入未成功: {}", e)),
-        }
     }
 
     // 5) 等游戏进程出现
@@ -451,16 +438,17 @@ fn finish_launch(
         log.push("游戏已启动".to_string());
         let injected = inject::injected_pid();
         let current = find_game_pid();
-        if inject_mode == InjectMode::Direct && injected != 0 && current != Some(injected) {
+        // Direct 与兼容别名 Hook 行为一致，重启检测对两种配置都生效
+        if injected != 0 && current != Some(injected) {
             log.push(format!(
-                "游戏进程已重启（原注入 pid={}，当前 pid={}），挂起注入已随原进程结束",
+                "游戏进程已重启（原注入 pid={}，当前 pid={}），注入已随原进程丢失",
                 injected,
                 current
                     .map(|pid| pid.to_string())
                     .unwrap_or_else(|| "未知".to_string())
             ));
             log.push(
-                "请改用带父进程伪装的官方启动器启动；运行期再对 ACE 保护进程注入会被拦截"
+                "游戏自重启会丢弃已注入的模块，请重新点「启动游戏」重试（注入时序已调整为放行后立即注入）"
                     .to_string(),
             );
         } else {
@@ -485,13 +473,14 @@ fn finish_launch(
 
 /// 启动游戏（需已安装）
 ///
-/// 加载器**不常驻**游戏目录：由 H3DLoader 把工作目录里的 `d3d11.dll`
+/// 加载器**不常驻**游戏目录：由内置原生注入器把工作目录里的 `d3d11.dll`
 /// 注入 `AzurPromilia.exe` 进程，游戏退出即随之卸载。
 ///
 /// 默认的「直接启动」带渠道启动参数拉起游戏 exe；失败时自动回退到渠道平台客户端。
 ///
 /// `channel` 决定启动参数与平台进程（TapTap / 官方启动器，见 [`crate::game::CHANNELS`]）。
-/// `inject_mode` 决定 3DMigoto 怎么进游戏：Direct（远程线程）/ Hook（全局窗口钩子）。
+/// `inject_mode` 决定 3DMigoto 怎么进游戏：Direct（远程线程）；
+/// 遗留的 Hook 配置值按 Direct 执行。
 pub fn launch_game(
     game_root: &Path,
     loader_dir: &Path,
@@ -500,6 +489,14 @@ pub fn launch_game(
     inject_mode: InjectMode,
     timeout_secs: u64,
 ) -> Result<LaunchOutcome, String> {
+    // 反作弊（ACE）要求游戏提权运行（非提权启动时游戏弹「反作弊初始化失败(5)」，
+    // 2026-11-27 官网版实测）；注入提权的游戏进程也需要同等权限
+    if !spawn::is_elevated() {
+        return Err(
+            "请以管理员身份运行 APManager：反作弊要求游戏提权启动，注入也需要同等权限"
+                .to_string(),
+        );
+    }
     if !is_valid_root(game_root) {
         return Err(format!(
             "未在指定目录找到 {}: {}",
@@ -681,8 +678,9 @@ mod tests {
     ///
     /// ```text
     /// set APManager_PROBE_DIRECT=1
-    /// set APManager_PROBE_ROOT=E:\taptap\PC Games\593829
+    /// set APManager_PROBE_ROOT=D:\AzurPromilia\AzurPromilia_Game
     /// set APManager_PROBE_LOADER=%APPDATA%\APManager\Loader
+    /// set APManager_PROBE_CHANNEL=official
     /// cargo test --lib direct_launch_probe -- --nocapture
     /// ```
     #[test]
@@ -695,10 +693,12 @@ mod tests {
         if root.is_empty() || loader.is_empty() {
             return;
         }
+        let channel_id =
+            std::env::var("APManager_PROBE_CHANNEL").unwrap_or_else(|_| "official".to_string());
         let outcome = launch_game(
             Path::new(&root),
             Path::new(&loader),
-            crate::game::channel_by_id("taptap"),
+            crate::game::channel_by_id(&channel_id),
             LaunchMode::Direct,
             InjectMode::Direct,
             30,

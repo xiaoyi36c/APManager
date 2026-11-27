@@ -38,6 +38,19 @@ const EMPTY_STATUS: Status = {
 const STATUS_INTERVAL = 3000;
 const VALIDATE_DEBOUNCE = 350;
 
+/** 渠道 id → 展示名（与后端 CHANNELS 对应，日志里标注安装归属） */
+const CHANNEL_NAMES: Record<string, string> = {
+  taptap: "TapTap",
+  official: "官方",
+  global: "国际服",
+};
+
+/** 一个已识别的游戏安装（detect_games 返回项） */
+export interface GameInstallOption {
+  path: string;
+  channel: string;
+}
+
 /** 轮询结果未变化时复用旧对象，避免整棵树无谓重渲染 */
 function sameStatus(a: Status, b: Status): boolean {
   return (
@@ -67,6 +80,8 @@ export function useLauncher() {
   const [launchMode, setLaunchModeState] = useState<LaunchMode>("direct");
   const [launchTimeout, setLaunchTimeoutState] = useState(30);
   const [channel, setChannelState] = useState("taptap");
+  const channelRef = useRef("taptap");
+  const [installs, setInstalls] = useState<GameInstallOption[]>([]);
   const [channels, setChannelsList] = useState<{ id: string; name: string }[]>([]);
   const [injectMode, setInjectModeState] = useState<InjectMode>("direct");
   const [titlebarLight, setTitlebarLight] = useState(false);
@@ -336,6 +351,7 @@ export function useLauncher() {
         setLaunchTimeoutState(launch.timeout);
       }
       setChannelState(channel);
+      channelRef.current = channel;
       setChannelsList(channels.map(([id, name]) => ({ id, name })));
       if (inject === "hook" || inject === "direct") {
         setInjectModeState(inject);
@@ -360,6 +376,15 @@ export function useLauncher() {
         }
       }
 
+      // 静默预载多平台安装列表（供「游戏目录」卡片选择）；无历史路径时顺便自动选用
+      let found: GameInstallOption[] = [];
+      try {
+        found = await api.detectGames();
+        setInstalls(found);
+      } catch (error) {
+        push(toErrorMessage(error), "error");
+      }
+
       if (current) {
         setStatus(current);
         if (current.gamePath) {
@@ -370,18 +395,14 @@ export function useLauncher() {
         }
       }
 
-      // 无历史路径时自动检测一次
-      try {
-        const found = await api.detectGame();
-        if (found) {
-          setPath(found);
-          push(`自动检测到游戏目录: ${found}`, "ok");
-          await loadMods(found);
-        } else {
-          push("未自动检测到游戏，请点击 [自动检测] 或 [浏览…] 手动定位", "warn");
-        }
-      } catch (error) {
-        push(toErrorMessage(error), "error");
+      // 无历史路径时自动选用（优先当前渠道的安装）
+      const preferred = found.find((item) => item.channel === channelRef.current) ?? found[0];
+      if (preferred) {
+        setPath(preferred.path);
+        push(`自动检测到游戏目录: ${preferred.path}`, "ok");
+        await loadMods(preferred.path);
+      } else {
+        push("未自动检测到游戏，请点击 [自动检测] 或 [浏览…] 手动定位", "warn");
       }
     })();
   }, [push, loadMods]);
@@ -407,24 +428,46 @@ export function useLauncher() {
     };
   }, [refreshStatus]);
 
+  /** 启用某个已识别的安装：切换游戏目录并同步渠道 */
+  const applyInstall = useCallback(
+    (install: GameInstallOption) => {
+      setPath(install.path);
+      channelRef.current = install.channel;
+      setChannelState(install.channel);
+      api.saveGamePath(install.path).catch(() => undefined);
+      api.setChannel(install.channel).catch((error: unknown) => {
+        push(`保存渠道失败: ${toErrorMessage(error)}`, "warn");
+      });
+      push(
+        `已启用 ${CHANNEL_NAMES[install.channel] ?? install.channel} 安装: ${install.path}`,
+        "ok",
+      );
+      void refreshStatus();
+      void loadMods(install.path);
+    },
+    [push, refreshStatus, loadMods],
+  );
+
   const detect = useCallback(() => {
     return run("detect", async () => {
       try {
-        const found = await api.detectGame();
-        if (!found) {
+        const found = await api.detectGames();
+        setInstalls(found);
+        if (found.length === 0) {
           push("未检测到游戏，请手动选择 AzurPromilia.exe 所在目录", "warn");
           return;
         }
-        setPath(found);
-        await api.saveGamePath(found).catch(() => undefined);
-        push(`检测到游戏目录: ${found}`, "ok");
-        await refreshStatus();
-        await loadMods(found);
+        for (const item of found) {
+          push(`检测到 ${CHANNEL_NAMES[item.channel] ?? item.channel} 安装: ${item.path}`);
+        }
+        const preferred =
+          found.find((item) => item.channel === channelRef.current) ?? found[0];
+        await applyInstall(preferred);
       } catch (error) {
         push(toErrorMessage(error), "error");
       }
     });
-  }, [run, push, refreshStatus, loadMods]);
+  }, [run, push, applyInstall]);
 
   const browse = useCallback(() => {
     return run("browse", async () => {
@@ -577,15 +620,35 @@ export function useLauncher() {
     [push],
   );
 
-  /** 切换分发渠道（TapTap / 官方启动器），影响启动参数与平台进程 */
+  /** 切换分发渠道（TapTap / 官方启动器）：影响启动参数与平台进程；
+   *  已检测到对应渠道的安装时自动启用该安装（多平台识别） */
   const updateChannel = useCallback(
     (id: string) => {
       setChannelState(id);
+      channelRef.current = id;
       api.setChannel(id).catch((error: unknown) => {
         push(`保存渠道失败: ${toErrorMessage(error)}`, "warn");
       });
+      void (async () => {
+        try {
+          const found = await api.detectGames();
+          setInstalls(found);
+          const match = found.find((item) => item.channel === id);
+          if (!match) {
+            push(`${CHANNEL_NAMES[id] ?? id}：未检测到已安装的游戏，保留当前目录`, "warn");
+            return;
+          }
+          const current = pathRef.current.trim().replace(/\//g, "\\").toLowerCase();
+          if (current && current === match.path.replace(/\//g, "\\").toLowerCase()) {
+            return;
+          }
+          applyInstall(match);
+        } catch (error) {
+          push(`切换渠道安装失败: ${toErrorMessage(error)}`, "warn");
+        }
+      })();
     },
-    [push],
+    [push, applyInstall],
   );
 
   /** 保存注入方式（Direct / Hook），下次启动生效 */
@@ -791,6 +854,8 @@ export function useLauncher() {
     clearLogs,
     refreshMods,
     detect,
+    installs,
+    applyInstall,
     browse,
     install,
     uninstall,

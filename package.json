@@ -9,7 +9,6 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "loader": "cargo build --release --manifest-path h3dloader/Cargo.toml && powershell -NoProfile -Command \"Copy-Item -LiteralPath 'h3dloader/target/release/h3dloader.dll' -Destination 'Resources/Loader/h3dloader.dll' -Force\"",
     "icons": "node scripts/generate-icons.mjs",
     "tauri": "tauri"
   },

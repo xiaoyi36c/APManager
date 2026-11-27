@@ -7,10 +7,12 @@ pub const GAME_EXE: &str = "AzurPromilia.exe";
 /// 平台进程名注意：必须写全 `xxx.exe`。sysinfo 的 `processes_by_name` 是**子串匹配**，
 /// 统一用 `processes_by_exact_name` 精确匹配，避免误判。
 /// 各分发渠道的平台 exe 见 [`Channel::launcher_exe`]。
-const DIR_PATTERNS: [&str; 3] = [
+const DIR_PATTERNS: [&str; 4] = [
     "taptap\\PC Games",
     "TapTap\\PC Games",
     "PC Games",
+    // 官网直装版的默认安装目录形如 `X:\AzurPromilia\AzurPromilia_Game\`
+    "AzurPromilia",
 ];
 
 /// 判断目录是否为合法游戏根目录（含 AzurPromilia.exe）
@@ -154,7 +156,7 @@ pub struct Channel {
     pub deep_link: Option<&'static str>,
 }
 
-pub const CHANNELS: [Channel; 2] = [
+pub const CHANNELS: [Channel; 3] = [
     Channel {
         id: "taptap",
         name: "TapTap",
@@ -166,9 +168,17 @@ pub const CHANNELS: [Channel; 2] = [
     },
     Channel {
         id: "official",
-        name: "官方启动器",
+        name: "官方",
         launch_arg: "-start=azurpromilia_launcher",
         // 官方直装版的实际文件名是小写 launcher.exe，位于版本号子目录
+        launcher_exe: "launcher.exe",
+        deep_link: None,
+    },
+    Channel {
+        id: "global",
+        name: "国际服",
+        // 国际服渠道未实测：先按官网直装同款参数处理，拿到国际服客户端后再验证
+        launch_arg: "-start=azurpromilia_launcher",
         launcher_exe: "launcher.exe",
         deep_link: None,
     },
@@ -191,28 +201,57 @@ pub fn is_launcher_running(channel: &Channel) -> bool {
     running
 }
 
-/// 自动定位游戏目录：上次记录 → 注册表卸载项 → 各盘符常见路径
-pub fn find_game_root(stored: Option<&str>) -> Option<PathBuf> {
+/// 自动定位**全部**游戏安装（多平台识别：TapTap 渠道版 + 官网直装版）
+///
+/// 候选来源：上次记录 → 注册表卸载项 → 各盘符常见路径；去重后标注归属渠道。
+pub fn find_game_installs(stored: Option<&str>) -> Vec<GameInstall> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(path) = stored {
-        let path = PathBuf::from(path);
-        if is_valid_root(&path) {
-            return Some(path);
-        }
+        candidates.push(PathBuf::from(path));
     }
+    candidates.extend(registry_candidates());
+    candidates.extend(drive_candidates());
 
-    for candidate in registry_candidates() {
-        if is_valid_root(&candidate) {
-            return Some(candidate);
+    let mut installs: Vec<GameInstall> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for path in candidates {
+        if !is_valid_root(&path) {
+            continue;
         }
-    }
-
-    for candidate in drive_candidates() {
-        if is_valid_root(&candidate) {
-            return Some(candidate);
+        let key = normalize_path(&path.to_string_lossy());
+        if seen.contains(&key) {
+            continue;
         }
+        seen.push(key);
+        let channel_id = guess_channel_id(&path);
+        installs.push(GameInstall { root: path, channel_id });
     }
+    installs
+}
 
-    None
+/// 一个已识别的游戏安装（目录 + 归属渠道）
+pub struct GameInstall {
+    pub root: PathBuf,
+    /// 归属渠道 id（[`CHANNELS`] 里的 `id`："taptap" / "official"）
+    pub channel_id: &'static str,
+}
+
+/// 推断安装目录的归属渠道：祖先目录里出现 TapTap 平台特征
+/// （`TapTap.exe` 或名为 `taptap` 的目录）→ TapTap 渠道版；否则按官网直装处理
+pub fn guess_channel_id(root: &Path) -> &'static str {
+    let mut dir = Some(root);
+    while let Some(path) = dir {
+        if path.join("TapTap.exe").is_file() {
+            return "taptap";
+        }
+        if let Some(name) = path.file_name() {
+            if name.to_string_lossy().eq_ignore_ascii_case("taptap") {
+                return "taptap";
+            }
+        }
+        dir = path.parent();
+    }
+    "official"
 }
 
 #[cfg(windows)]
@@ -308,6 +347,22 @@ mod tests {
     use super::*;
     use std::process::{Command, Stdio};
     use std::time::Duration;
+
+    #[test]
+    fn channel_guess_by_platform_marker() {
+        let base = std::env::temp_dir().join(format!(
+            "apmanager-channel-guess-{}",
+            std::process::id()
+        ));
+        let taptap_root = base.join("taptap").join("PC Games").join("593829");
+        let official_root = base.join("AzurPromilia").join("AzurPromilia_Game");
+        // 只建目录结构：guess_channel_id 只看祖先目录的平台特征
+        let _ = std::fs::create_dir_all(&taptap_root);
+        let _ = std::fs::create_dir_all(&official_root);
+        assert_eq!(guess_channel_id(&taptap_root), "taptap");
+        assert_eq!(guess_channel_id(&official_root), "official");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn official_launcher_in_version_directory() {

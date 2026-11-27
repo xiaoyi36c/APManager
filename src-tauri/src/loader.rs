@@ -16,8 +16,9 @@ use crate::config;
 use crate::net;
 use crate::paths;
 
-/// 随应用分发的 APMI 运行时版本（XXMI Libs / 3DMigoto 1.4.9 fork，含 APMIv1 API）
-pub const BUNDLED_LOADER_VERSION: &str = "1.4.9-APMI";
+/// 随应用分发的 APMI 运行时版本（XXMI Libs 1.3.3 / 3DMigoto fork，含 APMIv1 API
+/// 与 EFMI 1.5.x 框架所需的 SnapshotInitialTextures、ps->srv_* 特性）
+pub const BUNDLED_LOADER_VERSION: &str = "1.3.3-APMI";
 
 /// 在线更新时需要解压出来的文件（3dmloader.dll 不在此列，随包提供）
 const LOADER_FILES: [&str; 4] = [

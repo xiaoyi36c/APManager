@@ -80,11 +80,23 @@ pub fn get_status(app: AppHandle) -> Status {
     }
 }
 
-/// 自动定位游戏目录（上次记录 → 注册表 → 盘符扫描）
+/// 自动定位全部游戏安装（多平台：TapTap 渠道版 / 官网直装版，含归属渠道；
+/// 当前渠道的安装排最前，供「自动检测」优先选中）
 #[tauri::command]
-pub fn detect_game(app: AppHandle) -> Option<String> {
+pub fn detect_games(app: AppHandle) -> Vec<serde_json::Value> {
     let cfg = config::load(&app);
-    game::find_game_root(cfg.game_path.as_deref()).map(|p| p.to_string_lossy().to_string())
+    let current_channel = config::channel(&app);
+    let mut installs = game::find_game_installs(cfg.game_path.as_deref());
+    installs.sort_by_key(|install| install.channel_id != current_channel.id);
+    installs
+        .into_iter()
+        .map(|install| {
+            serde_json::json!({
+                "path": install.root.to_string_lossy(),
+                "channel": install.channel_id,
+            })
+        })
+        .collect()
 }
 
 /// 弹出系统文件夹选择框
@@ -486,28 +498,14 @@ pub fn set_inject_mode(app: AppHandle, mode: String) -> CmdResult<()> {
     config::set_inject_mode(&app, &mode)
 }
 
-/// 注入器信息（名称 + 两种方式是否可用），用于设置页展示
+/// 注入器信息，用于设置页展示（注入器已内置原生实现，无外部 dll）
 #[tauri::command]
-pub fn get_injector_info(app: AppHandle) -> serde_json::Value {
-    let loader_dir = paths::loader_dir(&app);
-    let resolved = injector::resolve(&loader_dir);
-    let (name, path, is_ours) = match resolved {
-        Some((path, ours)) => (
-            if ours { "H3DLoader" } else { "3dmloader" }.to_string(),
-            path.to_string_lossy().to_string(),
-            ours,
-        ),
-        None => (String::new(), String::new(), false),
-    };
+pub fn get_injector_info() -> serde_json::Value {
     serde_json::json!({
-        "name": name,
-        "path": path,
-        "isOurs": is_ours,
-        "supportsHook": is_ours,
-        "supportsDirect": !name.is_empty(),
-        "diagnostics": injector::diagnostics(&loader_dir).map(|(stage, calls, error)| {
-            serde_json::json!({ "stage": stage, "calls": calls, "lastError": error })
-        }),
+        "name": "内置原生注入器",
+        "supportsDirect": true,
+        "supportsHook": false,
+        "diagnostics": null,
     })
 }
 

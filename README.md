@@ -4,19 +4,19 @@
 3DMigoto 加载器的免部署注入方案。
 
 加载器为 [3DMigoto 1.4.9](https://github.com/bo3b/3Dmigoto)（GPL，bo3b/DarkStarSword/Chiri），
-由本项目自带的注入器 **H3DLoader**（`h3dloader/`，Rust）以**进程注入**方式加载，
+由 APManager 后端**内置原生注入器**（Rust，复用 SSMT4 验证过的注入语义）以**进程注入**方式加载，
 游戏目录不落任何文件。
 
 > 桌面端使用 **Tauri 2 + React 19 + TypeScript + Tailwind CSS 4**。
 
 ## 功能
 
-- 游戏目录自动检测：上次记录 → 注册表卸载项（TapTap 平台）→ 各盘符常见路径扫描 → 手动浏览
+- 游戏目录多平台识别：上次记录 → 注册表卸载项 → 各盘符常见路径扫描，**同时识别 TapTap 渠道版与官网直装版**并标注归属渠道；「自动检测」优先当前渠道，**切换渠道时自动切换到对应安装目录**；也支持手动浏览
 - 一键准备：在 APManager 工作目录创建 `Mods\` / `ShaderFixes\`、刷新加载器文件 → 写入清单；**游戏目录不落任何文件**
-- 进程注入：点「启动游戏」时由 **H3DLoader** 把 3DMigoto 注入游戏进程，游戏目录始终保持原版；
+- 进程注入：点「启动游戏」时由内置原生注入器把 3DMigoto 注入游戏进程，游戏目录始终保持原版；
   不通过 APManager 启动（双击游戏）不会加载 3DMigoto
 - 渠道支持：官网直装版（直启 + 父进程伪装挂起注入，实测全通）/ TapTap 渠道版（自动降级 deep link 由客户端拉起）；启动方式可选：直接启动（默认）/ 平台客户端 / Shell / 手动
-- 注入方式可选：**Direct**（远程线程，可挂起创建抢在 D3D11 设备前）/ **Hook**（全局窗口钩子，不碰进程句柄）
+- 注入方式：**Direct**（远程线程，等 `UnityPlayer.dll` 就绪后注入）；旧配置里的 Hook 已并入 Direct
 - 一键卸载：按清单精确还原或删除，`Mods\` 中的用户文件永久保留
 - Mods 管理：递归列出 mod，一键启用/停用（`DISABLED_` 前缀）
 - 运行状态实时监测（游戏进程 / 已准备 / 已注入）
@@ -31,6 +31,7 @@
 | Rust ≥ 1.77（msvc 工具链） | Tauri 后端，`rustup default stable-msvc` |
 | Visual Studio 生成工具 2022 | 需勾选 "使用 C++ 的桌面开发"（MSVC + Windows SDK） |
 | WebView2 Runtime | Win11 自带 |
+| 管理员权限 | 反作弊要求游戏提权启动（非提权时游戏弹「反作弊初始化失败(5)」），注入也需要同等权限；正式 exe 清单已固定 `requireAdministrator`，开发调试请在**管理员终端**跑 `npm run tauri dev` |
 
 ### 常用命令
 
@@ -38,7 +39,6 @@
 npm install            # 安装前端依赖
 npm run tauri dev      # 开发模式（热重载）
 npm run tauri build    # 构建安装包（NSIS，输出在 src-tauri\target\release\bundle\）
-npm run loader         # 重新编译 H3DLoader 并复制到 Resources\Loader\
 npm run icons          # 重新生成应用图标（scripts/generate-icons.mjs）
 npm run typecheck      # TypeScript 类型检查
 ```
@@ -52,9 +52,8 @@ APManager\
 │   ├── src\                  commands / game / install / mods / config / paths
 │   ├── tauri.conf.json       窗口与打包配置（Resources 随包分发）
 │   └── icons\                应用图标（npm run icons 生成）
-├── h3dloader\                H3DLoader 注入器（Rust cdylib，Direct + Hook 两种注入）
 ├── Resources\
-│   └── Loader\               APMI 运行时（d3d11 + d3dcompiler_47）+ d3dx.ini + Core\EFMI 框架 + Mods\ 说明 + h3dloader.dll（注入器）
+│   └── Loader\               APMI 运行时（d3d11 + d3dcompiler_47）+ d3dx.ini + Core\APMI 框架 + Mods\ 说明
 └── scripts\                  图标生成等辅助脚本
 ```
 
@@ -63,26 +62,25 @@ APManager\
 1. 点击 **[自动检测]** 定位游戏（也支持注册表 / 全盘常见路径扫描 / 手动浏览）
 2. 点击 **[安装 / 更新]** —— 在工作目录准备 `Mods\` / `ShaderFixes\`、刷新加载器文件、写入清单。
    游戏目录**不会**出现任何文件
-3. 点 **[启动游戏]**：装注入钩子 → 启动游戏 → 把 3DMigoto 注入游戏进程，**游戏目录始终保持原版**；
+3. 点 **[启动游戏]**：启动游戏 → 把 3DMigoto 注入游戏进程，**游戏目录始终保持原版**；
    双击游戏启动则不会加载 3DMigoto
    —— 默认的「直接启动」直接拉起 `AzurPromilia.exe`（未发现强制启动器参数），
    未成功时自动回退到 TapTap 平台
-4. 「设置 → 启动」可选择启动方式、注入方式并设置超时：
+   —— APManager 需以**管理员身份**运行（反作弊要求游戏提权，注入也需要同等权限）
+4. 「设置 → 启动」可选择启动方式并设置超时：
 
    | 启动方式 | 说明 |
    | --- | --- |
    | 直接启动 | APManager 直接拉起 `AzurPromilia.exe`，无需平台进程（默认） |
    | 启动器 | APManager 拉起 TapTap 平台，由你启动游戏，进程出现后自动注入 |
    | Shell | 通过系统命令拉起平台，原生方式被拦截时改用 |
-   | 手动 | 只装注入钩子，游戏由你启动，APManager 等待注入结果 |
+   | 手动 | 游戏由你启动，APManager 等游戏进程出现后注入 |
 
-   | 注入方式 | 说明 |
-   | --- | --- |
-   | Direct | 远程线程 `LoadLibraryW` 注入，能挂起创建抢在 D3D11 设备之前（默认） |
-   | Hook | `SetWindowsHookExW` 全局窗口钩子注入，不开进程句柄，靠窗口消息送 dll |
+   注入方式为内置原生注入器的 **Direct**（远程线程 `LoadLibraryW`，等 `UnityPlayer.dll` 模块就绪再注入）；
+   旧配置里的 `hook` 值按 Direct 执行
 
 5. **[卸载]** 清理清单与旧版残留，**Mods 中的用户文件永久保留**
-6. **[取消注入]** 卸载注入钩子并清理旧版残留在游戏目录里的加载器（APManager 启动时也会自动清理）
+6. **[取消注入]** 清除注入状态并清理旧版残留在游戏目录里的加载器（APManager 启动时也会自动清理）
 
 ## Mods 工作流
 

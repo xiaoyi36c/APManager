@@ -30,7 +30,9 @@ function guard<T>(task: () => Promise<T>): Promise<T> {
 export const api = {
   appInfo: () => guard(() => invoke<AppInfo>("app_info")),
   status: () => guard(() => invoke<Status>("get_status")),
-  detectGame: () => guard(() => invoke<string | null>("detect_game")),
+  /** 自动检测全部游戏安装（多平台：TapTap 渠道版 / 官网直装版，含归属渠道） */
+  detectGames: () =>
+    guard(() => invoke<{ path: string; channel: string }[]>("detect_games")),
   pickGameFolder: (start: string) =>
     guard(() => invoke<string | null>("pick_game_folder", { start })),
   validateGameRoot: (gameRoot: string) =>
@@ -55,19 +57,17 @@ export const api = {
   getChannel: () => guard(() => invoke<string>("get_channel")),
   listChannels: () => guard(() => invoke<[string, string][]>("list_channels")),
   setChannel: (id: string) => guard(() => invoke<void>("set_channel", { id })),
-  /** 注入方式：direct（远程线程）| hook（全局窗口钩子） */
+  /** 注入方式：direct（远程线程）；hook 为旧配置兼容值，行为等同 direct */
   getInjectMode: () => guard(() => invoke<string>("get_inject_mode")),
   setInjectMode: (mode: string) => guard(() => invoke<void>("set_inject_mode", { mode })),
-  /** 注入器信息（H3DLoader / 旧版 3dmloader） */
+  /** 注入器信息（注入器已内置原生实现，无外部 dll） */
   getInjectorInfo: () =>
     guard(() =>
       invoke<{
         name: string;
-        path: string;
-        isOurs: boolean;
         supportsDirect: boolean;
         supportsHook: boolean;
-        diagnostics: { stage: number; calls: number; lastError: number } | null;
+        diagnostics: null;
       }>("get_injector_info"),
     ),
   openFolder: (path: string) => guard(() => invoke<void>("open_folder", { path })),

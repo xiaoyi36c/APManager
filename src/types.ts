@@ -38,10 +38,10 @@ export interface LaunchSettings {
 }
 
 /**
- * 注入方式（H3DLoader）
+ * 注入方式（内置原生注入器）
  *
- * - direct：远程线程注入。能挂起创建抢在 D3D11 设备创建之前，最稳
- * - hook：全局窗口钩子注入。不碰进程句柄，靠窗口消息把 dll 送进目标进程
+ * - direct：远程线程注入，等 UnityPlayer.dll 就绪后再注入（默认）
+ * - hook：旧配置兼容值，行为等同 direct
  */
 export type InjectMode = "direct" | "hook";
 

@@ -41,7 +41,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::get_status,
-            commands::detect_game,
+            commands::detect_games,
             commands::pick_game_folder,
             commands::validate_game_root,
             commands::save_game_path,

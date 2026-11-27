@@ -59,12 +59,12 @@ pub fn loader_files_ready() -> bool {
     LOADER_FILES.iter().all(|file| dir.join(file).is_file())
 }
 
-/// 加载器所需文件：APMI 运行时（3DMigoto fork，含 APMIv1 API）+ H3DLoader 注入器
+/// 加载器所需文件：APMI 运行时（3DMigoto fork，含 APMIv1 API）
 ///
-/// 注意：不含 `d3dcompiler_46.dll` 与 `3dmloader.dll`（NSMMI 遗留），也不含
-/// bo3b 原版 3DMigoto——APMI 框架的 `namespace = APMIv1` API 依赖本 fork 构建。
-const LOADER_FILES: [&str; 4] = [
-    "h3dloader.dll",
+/// 注意：注入器（原 h3dloader.dll）已改为 APManager 内置原生实现，不再分发；
+/// 也不含 `d3dcompiler_46.dll` 与 `3dmloader.dll`（NSMMI 遗留）、bo3b 原版
+/// 3DMigoto——APMI 框架的 `namespace = APMIv1` API 依赖本 fork 构建。
+const LOADER_FILES: [&str; 3] = [
     "d3d11.dll",
     "d3dcompiler_47.dll",
     "d3dx.ini",
@@ -91,6 +91,15 @@ pub fn ensure_loader_files(app: &AppHandle) -> Result<Vec<String>, String> {
         match std::fs::remove_dir_all(&legacy_efmi) {
             Ok(()) => log.push("已清理旧版 Core\\EFMI 框架（已迁移为 Core\\APMI）".to_string()),
             Err(e) => log.push(format!("清理旧 Core\\EFMI 失败（不影响运行）: {}", e)),
+        }
+    }
+
+    // 迁移：注入器已内置原生实现，清理工作目录里的旧 h3dloader.dll
+    let legacy_h3d = dir.join("h3dloader.dll");
+    if legacy_h3d.is_file() {
+        match std::fs::remove_file(&legacy_h3d) {
+            Ok(()) => log.push("已清理旧版 h3dloader.dll（注入器已内置原生实现）".to_string()),
+            Err(e) => log.push(format!("清理旧 h3dloader.dll 失败（不影响运行）: {}", e)),
         }
     }
 

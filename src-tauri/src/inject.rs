@@ -1,23 +1,25 @@
 //! 3DMigoto 注入（进程注入，**不改动游戏目录**）
 //!
-//! 加载器全部留在 APManager 侧的工作目录（`.../APManager/Loader`），由注入器
-//! （[`crate::injector::INJECTOR_DLL`]，即 H3DLoader）把 `d3d11.dll` 送进游戏进程：
+//! 加载器全部留在 APManager 侧的工作目录（`.../APManager/Loader`），
+//! 由内置原生注入器（[`crate::injector`]，SSMT4 验证过的注入语义）把
+//! `d3d11.dll` 送进游戏进程：
 //!
 //! | 方式 | 时机 | 说明 |
 //! | --- | --- | --- |
-//! | Direct | 游戏进程挂起时 / 进程出现后 | 远程线程 `LoadLibraryW`，能抢在 D3D11 设备创建前 |
-//! | Hook | 游戏窗口创建时 | 全局窗口钩子把 dll 送进目标进程，不碰进程句柄 |
+//! | Direct | 进程一出现立即注入 | 远程线程 `LoadLibraryW`，kernel32 就绪后马上执行 |
+//! | Hook | 已移除 | 配置遗留的 `hook` 解析为 Direct 行为 |
 //!
 //! - 启动前 [`prepare`]：就绪检查
-//! - 游戏进程出现后 [`confirm`]：按当前方式注入
-//! - 直接启动时 [`inject_into`]（Direct）/ [`hook_start`] + [`hook_wait`]（Hook）
+//! - 主线程放行后 [`inject_into`]：立即注入；首进程秒退换代时由
+//!   [`confirm`] 的快速轮询追赶新进程
+//! - 启动器/手动模式下 [`confirm`]：按当前方式等游戏进程出现并注入
 //! - 取消 [`stop`]：只清注入状态（dll 随游戏进程退出卸载）
 //! - 旧版本（拷贝代理 dll）留下的残留由 [`cleanup_legacy`] 清掉
 //!
-//! **为什么不用全局钩子把 dll 载进本进程**：3DMigoto 1.4.9 的 `d3d11.dll` 在
-//! `DllMain` 里校验宿主可执行文件名（由 d3dx.ini 的 target 决定），
-//! 只有宿主是 `AzurPromilia.exe` 时才初始化成功。
-//! H3DLoader 的 Hook 模式只在**目标进程**里加载载荷，所以能过校验。
+//! **注入时序（2026-11-27 官网版实测）**：反作弊句柄保护在进程诞生约 1 秒后上线，
+//! 注入必须抢在窗口内；「等 UnityPlayer 就绪再注入」会整段错过窗口
+//! （首进程秒退后干等 15s+10s，追到换代进程时只剩拒绝访问）。
+//! SSMT4 在同版本上进程出现后 ~1s 内注入成功且 EFMI 正常渲染。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +33,13 @@ use crate::injector::{self, InjectMode};
 pub const LOADER_DLL: &str = "d3d11.dll";
 
 /// 单次远程注入的超时（秒）
-const INJECT_TIMEOUT_SECS: u32 = 10;
+///
+/// 健康进程的 kernel32 毫秒级就绪；超时短一些，首进程秒退换代时能尽快
+/// 转入追赶下一个进程（追赶窗口总共约 1s，见 [`confirm`]）。
+const INJECT_TIMEOUT_SECS: u32 = 3;
+
+/// 注入追赶窗口（秒）：新进程只在诞生约 1s 内可注入，轮询间隔必须足够小
+pub const CHASE_SECS: u64 = 30;
 
 /// 旧版方案会放进游戏目录的加载器文件
 const LEGACY_FILES: [&str; 4] = [
@@ -77,203 +85,132 @@ pub fn prepare(loader_dir: &Path, mode: InjectMode) -> Result<Vec<String>, Strin
         return Err(format!("缺少待注入的加载器: {}", dll_path.display()));
     }
 
-    let injector_path = match injector::resolve(loader_dir) {
-        Some((path, ours)) => {
-            if mode == InjectMode::Hook && !ours {
-                return Err(format!(
-                    "Hook 注入需要 {}（{} 只支持 Direct）",
-                    injector::INJECTOR_DLL,
-                    injector::LEGACY_INJECTOR_DLL
-                ));
-            }
-            path
-        }
-        None => {
-            return Err(format!(
-                "缺少注入器 {}/{}",
-                injector::INJECTOR_DLL,
-                injector::LEGACY_INJECTOR_DLL
-            ))
-        }
-    };
-
     INJECTED_PID.store(0, Ordering::Relaxed);
     WATCH_GEN.fetch_add(1, Ordering::Relaxed);
 
     let mode_text = match mode {
-        InjectMode::Direct => "Direct（远程线程）",
-        InjectMode::Hook => "Hook（全局窗口钩子）",
+        InjectMode::Direct | InjectMode::Hook => "Direct（原生远程线程）",
     };
     Ok(vec![
-        format!(
-            "注入器已就绪（{}，{}）",
-            mode_text,
-            injector_path.display()
-        ),
+        format!("注入器已就绪（{}，内置后端）", mode_text),
         "游戏目录不落任何文件，加载器在游戏进程出现后注入".to_string(),
     ])
 }
 
-/// Direct：立即注入到指定进程
+/// Direct：注入到指定进程
 ///
-/// 直接启动时可以做到「挂起创建 → 注入 → 恢复运行」，让 3DMigoto 在游戏创建
-/// D3D11 设备之前就挂好钩子，这是最稳的时机。
+/// SSMT4 实测语义：进程一出现就注入（3DMigoto 的 d3d11 包装 dll 在
+/// `DllMain` 挂钩，不依赖 Unity 模块；等 UnityPlayer 就绪反而会错过
+/// 反作弊句柄保护上线前的窗口）。kernel32 就绪检查在注入器内部完成。
 pub fn inject_into(loader_dir: &Path, pid: u32) -> Result<String, String> {
-    let line = injector::inject(loader_dir, pid, LOADER_DLL, INJECT_TIMEOUT_SECS)?;
+    let dll_path = loader_dir.join(LOADER_DLL);
+    t_debug(&format!("开始注入 pid={pid}"));
+    injector::inject_native(pid, &dll_path, (INJECT_TIMEOUT_SECS as u64) * 1000)?;
     INJECTED_PID.store(pid, Ordering::Relaxed);
-    Ok(line)
+    t_debug(&format!("注入成功 pid={pid}"));
+    Ok(format!(
+        "已注入 3DMigoto（Direct，目标 pid={}，加载器 {}）",
+        pid,
+        dll_path.display()
+    ))
 }
 
-/// Hook：安装钩子（要在目标进程创建**之前**装好）
-pub fn hook_start(loader_dir: &Path, target_exe: &str) -> Result<injector::Hook, String> {
-    injector::Hook::install(loader_dir, LOADER_DLL, target_exe)
+/// 关键路径耗时日志（stderr；dev 控制台与探针测试可见）
+fn t_debug(msg: &str) {
+    static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let t0 = T0.get_or_init(Instant::now);
+    eprintln!("[inject +{:.3}s] {}", t0.elapsed().as_secs_f64(), msg);
 }
 
-/// Hook：等钩子把 dll 送进目标进程（成功后记录 pid）
-pub fn hook_wait(hook: injector::Hook, timeout_secs: u64) -> Result<String, String> {
-    let line = hook.wait(timeout_secs.min(u32::MAX as u64) as u32)?;
-    if let Some(pid) = game::find_game_pid() {
-        INJECTED_PID.store(pid, Ordering::Relaxed);
-    }
-    Ok(line)
-}
-
-/// 按注入方式等游戏进程出现并注入
+/// 等游戏进程出现并注入（追赶窗口轮询 100ms：新进程只在诞生 ~1s 内可注入）
 ///
-/// Direct 会在超时前反复尝试：游戏刚起来时远程线程可能被短暂拦截。
-pub fn confirm(loader_dir: &Path, mode: InjectMode, timeout_secs: u64) -> Vec<String> {
+/// 首进程秒退换代时也能追上：死掉的 pid 会从进程快照里消失，
+/// 循环自然转投新出现的 pid。
+pub fn confirm(loader_dir: &Path, _mode: InjectMode, timeout_secs: u64) -> Vec<String> {
     let mut log: Vec<String> = Vec::new();
     if is_active() {
         log.push("3DMigoto 已注入，Mods 已生效".to_string());
         return log;
     }
 
-    match mode {
-        InjectMode::Hook => {
-            let hook = match hook_start(loader_dir, game::GAME_EXE) {
-                Ok(hook) => hook,
-                Err(e) => {
-                    log.push(format!("安装注入钩子失败: {}", e));
-                    return log;
-                }
-            };
-            match hook.wait(timeout_secs.min(u32::MAX as u64) as u32) {
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let mut seen = false;
+    let mut attempts = 0u32;
+    let mut last_error: Option<(u32, String)> = None;
+
+    loop {
+        if let Some(pid) = game::find_game_pid() {
+            if !seen {
+                log.push(format!("检测到游戏进程（pid={}），开始注入 3DMigoto", pid));
+                seen = true;
+            }
+            match inject_into(loader_dir, pid) {
                 Ok(line) => {
                     log.push(line);
                     log.push("3DMigoto 注入成功，Mods 已生效".to_string());
+                    return log;
                 }
-                Err(e) => log.push(format!("注入失败: {}", e)),
+                Err(e) => {
+                    attempts += 1;
+                    t_debug(&format!("注入失败（pid={pid}，第 {attempts} 次）: {e}"));
+                    last_error = Some((pid, e));
+                }
             }
-            log
         }
-        InjectMode::Direct => {
-            let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
-            let mut seen = false;
-            let mut attempts = 0u32;
-            let mut last_error: Option<(u32, String)> = None;
-
-            loop {
-                if let Some(pid) = game::find_game_pid() {
-                    if !seen {
-                        log.push(format!("检测到游戏进程（pid={}），开始注入 3DMigoto", pid));
-                        seen = true;
-                    }
-                    match inject_into(loader_dir, pid) {
-                        Ok(line) => {
-                            log.push(line);
-                            log.push("3DMigoto 注入成功，Mods 已生效".to_string());
-                            return log;
-                        }
-                        Err(e) => {
-                            attempts += 1;
-                            last_error = Some((pid, e));
-                        }
-                    }
-                }
-                if Instant::now() >= deadline {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(500));
-            }
-
-            match last_error {
-                Some((pid, err)) => {
-                    log.push(format!(
-                        "注入失败: {}（目标 pid={}，共尝试 {} 次）",
-                        err, pid, attempts
-                    ));
-                    if game::find_game_pid() == Some(pid) {
-                        log.push(
-                            "游戏仍在运行但注入未成功：可能被反作弊拦截，或注入时机太晚"
-                                .to_string(),
-                        );
-                    } else {
-                        log.push("游戏进程已退出，注入未完成".to_string());
-                    }
-                }
-                None => log.push(format!(
-                    "{} 秒内未检测到游戏进程（{}），未注入 3DMigoto",
-                    timeout_secs,
-                    game::GAME_EXE
-                )),
-            }
-            log
+        if Instant::now() >= deadline {
+            break;
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
+
+    match last_error {
+        Some((pid, err)) => {
+            log.push(format!(
+                "注入失败: {}（目标 pid={}，共尝试 {} 次）",
+                err, pid, attempts
+            ));
+            if game::find_game_pid() == Some(pid) {
+                log.push(
+                    "游戏仍在运行但注入未成功：可能被反作弊拦截，或注入时机太晚"
+                        .to_string(),
+                );
+            } else {
+                log.push("游戏进程已退出，注入未完成".to_string());
+            }
+        }
+        None => log.push(format!(
+            "{} 秒内未检测到游戏进程（{}），未注入 3DMigoto",
+            timeout_secs,
+            game::GAME_EXE
+        )),
+    }
+    log
 }
 
 /// 后台看护：等 `AzurPromilia.exe` 出现就注入
 ///
 /// 启动器模式下 APManager 只能把启动器拉起来，游戏要等用户点「开始游戏」才出现，
 /// 可能超出 `wait_for_game` 的等待窗口；这里继续盯最多 [`WATCH_MAX_SECS`] 秒。
-pub fn watch_and_inject(loader_dir: PathBuf, mode: InjectMode) {
+pub fn watch_and_inject(loader_dir: PathBuf, _mode: InjectMode) {
     let gen = WATCH_GEN.fetch_add(1, Ordering::Relaxed) + 1;
     std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(WATCH_MAX_SECS);
-        let mut hook: Option<injector::Hook> = None;
 
         while Instant::now() < deadline {
             if WATCH_GEN.load(Ordering::Relaxed) != gen || is_active() {
                 return;
             }
-            match mode {
-                InjectMode::Direct => {
-                    if let Some(pid) = game::find_game_pid() {
-                        match inject_into(&loader_dir, pid) {
-                            Ok(line) => {
-                                eprintln!("[apmanager] {}", line);
-                                return;
-                            }
-                            Err(e) => eprintln!("[apmanager] {}", e),
-                        }
+            if let Some(pid) = game::find_game_pid() {
+                match inject_into(&loader_dir, pid) {
+                    Ok(line) => {
+                        eprintln!("[apmanager] {}", line);
+                        return;
                     }
-                }
-                InjectMode::Hook => {
-                    if hook.is_none() {
-                        match hook_start(&loader_dir, game::GAME_EXE) {
-                            Ok(h) => hook = Some(h),
-                            Err(e) => eprintln!("[apmanager] 安装注入钩子失败: {}", e),
-                        }
-                    } else if let Some(pid) = game::find_game_pid() {
-                        // 钩子已经装好，等目标进程处理窗口消息即可
-                        if let Some(h) = hook.take() {
-                            match h.wait(30) {
-                                Ok(line) => {
-                                    eprintln!("[apmanager] {}", line);
-                                    INJECTED_PID.store(pid, Ordering::Relaxed);
-                                    return;
-                                }
-                                Err(e) => {
-                                    eprintln!("[apmanager] {}", e);
-                                    // 目标还没真正起来：重新装钩子继续等
-                                    hook = hook_start(&loader_dir, game::GAME_EXE).ok();
-                                }
-                            }
-                        }
-                    }
+                    Err(e) => eprintln!("[apmanager] {}", e),
                 }
             }
-            std::thread::sleep(Duration::from_millis(1000));
+            // 新进程只在诞生 ~1s 内可注入，轮询必须快
+            std::thread::sleep(Duration::from_millis(100));
         }
     });
 }

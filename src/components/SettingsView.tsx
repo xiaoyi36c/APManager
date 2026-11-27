@@ -67,13 +67,12 @@ const LAUNCH_MODE_HINTS: Record<LaunchMode, string> = {
 
 const INJECT_MODE_OPTIONS: { label: string; value: InjectMode }[] = [
   { label: "Direct", value: "direct" },
-  { label: "Hook", value: "hook" },
 ];
 
 const INJECT_MODE_HINTS: Record<InjectMode, string> = {
   direct:
-    "Direct：H3DLoader 用远程线程注入 d3d11.dll。能挂起创建游戏进程，抢在 D3D11 设备创建之前挂好钩子，最稳（默认）。",
-  hook: "Hook：H3DLoader 装一个全局窗口钩子，靠窗口消息把 d3d11.dll 送进游戏进程，不打开进程句柄；个别游戏/安全软件下可绕开对远程线程的拦截。",
+    "Direct：内置原生注入器用远程线程注入 d3d11.dll，等 UnityPlayer.dll 就绪后再注入。原 Hook 模式已并入 Direct（旧配置里的 hook 会按 Direct 执行）。",
+  hook: "Hook 模式已并入 Direct：行为与 Direct 完全一致。",
 };
 
 const THEME_OPTIONS = [
@@ -199,7 +198,7 @@ export function SettingsView({
           </Typography.Text>
 
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            加载器「进程注入」：点「启动游戏」时由 H3DLoader 把 3DMigoto 注入游戏进程，
+            加载器「进程注入」：点「启动游戏」时由内置原生注入器把 3DMigoto 注入游戏进程，
             游戏目录始终保持原版；不通过 APManager 启动则不会加载。
           </Typography.Text>
         </Space>

@@ -305,6 +305,8 @@ function MainWindow() {
                     gameExe={launcher.info?.gameExe ?? DEFAULT_GAME_EXE}
                     busy={launcher.busy}
                     loaderUpdate={launcher.loaderUpdate}
+                    installs={launcher.installs}
+                    onApplyInstall={launcher.applyInstall}
                     onDetect={launcher.detect}
                     onBrowse={launcher.browse}
                     onInstall={launcher.install}

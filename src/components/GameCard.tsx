@@ -3,6 +3,7 @@ import {
   Button,
   Card,
   Input,
+  Segmented,
   Space,
   Tag,
   Typography,
@@ -10,6 +11,18 @@ import {
 import { FolderOpenOutlined, RocketOutlined } from "@ant-design/icons";
 
 import type { BusyAction, LoaderUpdateInfo, Status } from "../types";
+
+/** 渠道 id → 展示名（与 useLauncher 保持一致） */
+const CHANNEL_NAMES: Record<string, string> = {
+  taptap: "TapTap",
+  official: "官方",
+  global: "国际服",
+};
+
+interface GameInstallOption {
+  path: string;
+  channel: string;
+}
 
 interface GameCardProps {
   path: string;
@@ -19,6 +32,8 @@ interface GameCardProps {
   gameExe: string;
   busy: BusyAction;
   loaderUpdate: LoaderUpdateInfo | null;
+  installs: GameInstallOption[];
+  onApplyInstall: (install: GameInstallOption) => void;
   onDetect: () => void;
   onBrowse: () => void;
   onInstall: () => void;
@@ -38,6 +53,8 @@ export const GameCard = memo(function GameCard({
   gameExe,
   busy,
   loaderUpdate,
+  installs,
+  onApplyInstall,
   onDetect,
   onBrowse,
   onInstall,
@@ -126,6 +143,35 @@ export const GameCard = memo(function GameCard({
             自动检测
           </Button>
         </Space.Compact>
+
+        {installs.length > 1 && (
+          <Space size={8} wrap align="center">
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              检测到 {installs.length} 个安装：
+            </Typography.Text>
+            <Segmented
+              aria-label="选择要启用的游戏安装"
+              value={
+                installs.find(
+                  (item) =>
+                    item.path.replace(/\//g, "\\").toLowerCase() ===
+                    path.trim().replace(/\//g, "\\").toLowerCase(),
+                )?.path
+              }
+              onChange={(value) => {
+                const match = installs.find((item) => item.path === value);
+                if (match) {
+                  onApplyInstall(match);
+                }
+              }}
+              options={installs.map((item) => ({
+                value: item.path,
+                label: CHANNEL_NAMES[item.channel] ?? item.channel,
+                title: item.path,
+              }))}
+            />
+          </Space>
+        )}
 
         <Typography.Text type={hint.type} style={{ fontSize: 12 }} aria-live="polite">
           {hint.text}
