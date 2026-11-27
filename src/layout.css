@@ -1,6 +1,21 @@
 /* 三栏骨架：图标栏（rail）+ 导航面板（panel）+ 内容区（stage）
    参考桌面 IM 的经典布局，浅色为默认，深色主题与自定义壁纸各自适配 */
 
+/* 官方启动器同款思源宋体（首页标题美术对齐） */
+@font-face {
+  font-family: "APM Serif";
+  src: url("../assets/fonts/SourceHanSerifSC-Heavy.woff2") format("woff2");
+  font-weight: 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "APM Serif";
+  src: url("../assets/fonts/SourceHanSerifSC-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
 .app-shell {
   --rail-w: 74px;
   --panel-w: 246px;
@@ -567,9 +582,8 @@ body.panel-resizing {
 
 .home-main {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(200px, 0.65fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: clamp(24px, 5vw, 72px);
 }
 
 .home-intro {
@@ -604,10 +618,11 @@ body.panel-resizing {
 .home-intro h1 {
   margin: 0;
   color: var(--home-ink);
-  font-size: clamp(32px, 4vw, 54px);
-  font-weight: 680;
-  line-height: 1.14;
-  letter-spacing: -0.045em;
+  font-family: "APM Serif", "Source Han Serif SC", "Noto Serif SC", serif;
+  font-size: clamp(34px, 4.2vw, 56px);
+  font-weight: 900;
+  line-height: 1.18;
+  letter-spacing: 0.01em;
   text-wrap: balance;
 }
 
@@ -615,9 +630,9 @@ body.panel-resizing {
   display: block;
   margin-top: 7px;
   color: var(--home-muted);
-  font-size: 0.72em;
-  font-weight: 500;
-  letter-spacing: -0.035em;
+  font-size: 0.66em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
 .home-lead {
@@ -689,83 +704,6 @@ body.panel-resizing {
   line-height: 1.7;
 }
 
-.home-visual {
-  position: relative;
-  display: grid;
-  place-items: center;
-  justify-self: end;
-  width: min(280px, 100%);
-  aspect-ratio: 1;
-}
-
-.home-orbit {
-  position: absolute;
-  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
-  border-radius: 50%;
-  transform: rotate(-18deg);
-}
-
-.home-orbit-outer {
-  inset: 2%;
-  border-style: dashed;
-}
-
-.home-orbit-inner {
-  inset: 15%;
-  transform: rotate(24deg) scaleY(0.78);
-}
-
-.home-emblem {
-  position: relative;
-  width: 48%;
-  aspect-ratio: 1;
-  padding: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  border-radius: 28%;
-  background: rgba(255, 255, 255, 0.74);
-  box-shadow: 0 20px 50px rgba(40, 61, 110, 0.17);
-  transform: rotate(3deg);
-}
-
-.home-emblem img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 24%;
-  object-fit: cover;
-}
-
-.home-visual-star {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  border: 2px solid var(--accent);
-  border-radius: 50%;
-  background: var(--stage-bg);
-  box-shadow: 0 0 0 5px var(--accent-soft);
-}
-
-.home-visual-star-one {
-  top: 12%;
-  right: 17%;
-}
-
-.home-visual-star-two {
-  bottom: 19%;
-  left: 7%;
-  width: 6px;
-  height: 6px;
-  opacity: 0.65;
-}
-
-.home-visual-caption {
-  position: absolute;
-  bottom: 1%;
-  color: var(--home-soft);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-}
-
 .home-dock {
   display: flex;
   align-items: center;
@@ -797,6 +735,62 @@ body.panel-resizing {
   color: var(--home-muted);
   font-size: 12px;
   line-height: 1.55;
+}
+
+/* 游戏下载进度（获取游戏 / 更新游戏） */
+.home-dl {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+
+.home-dl-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.home-dl-head strong {
+  color: var(--home-ink);
+  font-size: 14px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.home-dl-file {
+  overflow: hidden;
+  color: var(--home-soft);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-dl-meta {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--home-muted);
+  font-family: "Cascadia Mono", "Segoe UI Mono", Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-dl-bar {
+  height: 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  overflow: hidden;
+}
+
+.home-dl-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent), #6aa6ff);
+  box-shadow: 0 0 12px rgba(49, 94, 251, 0.45);
+  transition: width 0.6s linear;
 }
 
 .home-actions {
@@ -983,10 +977,6 @@ body.panel-resizing {
     width: clamp(200px, var(--panel-w), 240px);
   }
 
-  .home-visual {
-    width: 210px;
-  }
-
   .home-dock {
     align-items: flex-start;
     flex-direction: column;
@@ -1008,7 +998,6 @@ body.panel-resizing {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .home-visual,
   .home-foot-note {
     display: none;
   }
@@ -1038,9 +1027,5 @@ body.panel-resizing {
 
   .home-runtime {
     margin-top: 18px;
-  }
-
-  .home-visual {
-    width: 210px;
   }
 }

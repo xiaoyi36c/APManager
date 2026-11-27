@@ -8,6 +8,8 @@ use crate::paths;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub game_path: Option<String>,
+    /// 游戏下载安装目录（官方启动器协议下载用）
+    pub install_path: Option<String>,
     /// 自定义背景图的本地绝对路径
     pub wallpaper_path: Option<String>,
     /// 界面主题：light | dark | custom（自定义壁纸）
@@ -16,6 +18,8 @@ pub struct AppConfig {
     pub font_size: Option<u8>,
     /// 自动更新 3DMigoto 加载器
     pub auto_update: Option<bool>,
+    /// 开发者模式：启用后侧栏显示「资源抓取」「调试模式」
+    pub developer_mode: Option<bool>,
     /// 启动方式：direct（跳过官方启动器）| launcher（经官方启动器自动拉起）| shell | manual
     pub launch_mode: Option<String>,
     /// 分发渠道：taptap | official（见 game::CHANNELS）
@@ -34,10 +38,12 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             game_path: None,
+            install_path: None,
             wallpaper_path: None,
             theme: None,
             font_size: None,
             auto_update: None,
+            developer_mode: None,
             launch_mode: None,
             channel: None,
             launch_timeout: None,
@@ -81,6 +87,14 @@ pub fn save_game_path(app: &AppHandle, game_path: &str) -> Result<(), String> {
     store(app, &cfg)
 }
 
+/// 保存游戏下载安装目录
+pub fn save_install_path(app: &AppHandle, install_path: &str) -> Result<(), String> {
+    let mut cfg = load(app);
+    cfg.install_path = Some(install_path.to_string());
+    cfg.updated = now_secs();
+    store(app, &cfg)
+}
+
 pub fn set_wallpaper(app: &AppHandle, wallpaper_path: Option<String>) -> Result<(), String> {
     let mut cfg = load(app);
     cfg.wallpaper_path = wallpaper_path;
@@ -88,12 +102,13 @@ pub fn set_wallpaper(app: &AppHandle, wallpaper_path: Option<String>) -> Result<
     store(app, &cfg)
 }
 
-/// 保存界面设置（主题 + 字号 + 自动更新），非法主题回退 light
+/// 保存界面设置（主题 + 字号 + 自动更新 + 开发者模式），非法主题回退 light
 pub fn set_ui_settings(
     app: &AppHandle,
     theme: &str,
     font_size: u8,
     auto_update: bool,
+    developer: bool,
 ) -> Result<(), String> {
     let theme = match theme {
         "dark" | "custom" => theme,
@@ -105,6 +120,7 @@ pub fn set_ui_settings(
     cfg.theme = Some(theme.to_string());
     cfg.font_size = Some(font_size);
     cfg.auto_update = Some(auto_update);
+    cfg.developer_mode = Some(developer);
     cfg.updated = now_secs();
     store(app, &cfg)
 }

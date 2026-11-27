@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConfigProvider, Modal, theme } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -15,6 +15,7 @@ import { SettingsView } from "./components/SettingsView";
 import { SidePanel } from "./components/SidePanel";
 import { TitleBar } from "./components/TitleBar";
 import { NAV_ENTRIES } from "./components/Nav";
+import type { NavEntry } from "./components/Nav";
 import { PanelResizer } from "./components/PanelResizer";
 import { DEFAULT_GAME_EXE, REPO_URL } from "./constants";
 import { useLauncher } from "./hooks/useLauncher";
@@ -62,6 +63,22 @@ function MainWindow() {
     window.localStorage.setItem("apmanager.panelWidth", String(width));
   }, []);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
+
+  // 开发者模式关闭时隐藏「资源抓取」「调试模式」导航
+  const navEntries = useMemo<NavEntry[]>(
+    () =>
+      launcher.developer
+        ? NAV_ENTRIES
+        : NAV_ENTRIES.filter((entry) => entry.key !== "dumps" && entry.key !== "debug"),
+    [launcher.developer],
+  );
+
+  // 当前页被隐藏（如刚关闭开发者模式）时回退首页
+  useEffect(() => {
+    if (view !== "settings" && !navEntries.some((entry) => entry.key === view)) {
+      setView("home");
+    }
+  }, [navEntries, view]);
 
   // 稳定引用，配合子组件 memo 避免无谓重渲染
   const requestUninstall = useCallback(() => setConfirmUninstall(true), []);
@@ -169,6 +186,7 @@ function MainWindow() {
             <Rail
               view={view}
               gameRunning={launcher.status.gameRunning}
+              navEntries={navEntries}
               onSelect={selectView}
               onOpenRepo={() => launcher.openExternal(REPO_URL)}
             />
@@ -183,6 +201,7 @@ function MainWindow() {
                 dumpFilter={dumpFilter}
                 logFilter={logFilter}
                 sectionId={sectionId}
+                navEntries={navEntries}
                 onQueryChange={setQuery}
                 onDumpFilterChange={setDumpFilter}
                 onLogFilterChange={setLogFilter}
@@ -213,8 +232,15 @@ function MainWindow() {
                   busy={launcher.busy}
                   version={launcher.info?.version ?? null}
                   loaderUpdate={launcher.loaderUpdate}
+                  patcherCheck={launcher.patcherCheck}
+                  patcherRun={launcher.patcherRun}
+                  patcherProgress={launcher.patcherProgress}
                   onLaunch={launcher.launchGame}
                   onInstall={launcher.install}
+                  onDownload={launcher.startGameDownload}
+                  onPauseDownload={launcher.pauseGameDownload}
+                  onResumeDownload={launcher.resumeGameDownload}
+                  onCancelDownload={launcher.cancelGameDownload}
                   onCheckUpdate={launcher.checkLoaderUpdate}
                   onRestore={launcher.restoreLoader}
                   onAddShortcut={launcher.createDesktopShortcut}
@@ -277,6 +303,7 @@ function MainWindow() {
                   theme={launcher.uiTheme}
                   fontSize={launcher.fontSize}
                   autoUpdate={launcher.autoUpdate}
+                  developer={launcher.developer}
                   launchMode={launcher.launchMode}
                   launchTimeout={launcher.launchTimeout}
                   channel={launcher.channel}
@@ -289,6 +316,7 @@ function MainWindow() {
                   onThemeChange={launcher.setUiTheme}
                   onFontSizeChange={launcher.setFontSize}
                   onAutoUpdateChange={launcher.setAutoUpdate}
+                  onDeveloperChange={launcher.setDeveloper}
                   onLaunchSettingsChange={launcher.updateLaunchSettings}
                   onChannelChange={launcher.updateChannel}
                   onInjectModeChange={launcher.updateInjectMode}

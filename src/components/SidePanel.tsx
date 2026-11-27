@@ -8,12 +8,18 @@ import {
 } from "@ant-design/icons";
 
 import { displayModName, groupMods } from "../lib/modGroup";
+import type { ModGroup } from "../lib/modGroup";
+import {
+  defaultCharacterFolders,
+  folderLabel,
+} from "../lib/characters";
 import type { DumpFile, DumpFilter, LogFilter, ModItem, View } from "../types";
 import { DumpsPanel } from "./panels/DumpsPanel";
 import { LogsPanel } from "./panels/LogsPanel";
 import { SectionPanel } from "./panels/SectionPanel";
 import type { PanelSection } from "./panels/SectionPanel";
-import { NAV_ENTRIES, NAV_GROUPS } from "./Nav";
+import { NAV_GROUPS } from "./Nav";
+import type { NavEntry } from "./Nav";
 
 /** 调试模式页的分区（对应 DebugView 里的卡片） */
 const DEBUG_SECTIONS: PanelSection[] = [
@@ -41,6 +47,8 @@ interface SidePanelProps {
   logFilter: LogFilter;
   /** 分区导航（调试 / 设置）当前定位到的分区 */
   sectionId: string | null;
+  /** 可见导航项（开发者模式关闭时过滤掉抓取 / 调试） */
+  navEntries: NavEntry[];
   onQueryChange: (query: string) => void;
   onDumpFilterChange: (filter: DumpFilter) => void;
   onLogFilterChange: (level: LogFilter) => void;
@@ -66,6 +74,7 @@ export const SidePanel = memo(function SidePanel({
   dumpFilter,
   logFilter,
   sectionId,
+  navEntries,
   onQueryChange,
   onDumpFilterChange,
   onLogFilterChange,
@@ -77,20 +86,45 @@ export const SidePanel = memo(function SidePanel({
   const keyword = query.trim().toLowerCase();
   const isCharacters = view === "characters";
 
-  const groups = useMemo(() => {
-    const source = keyword
-      ? mods.filter((mod) => displayModName(mod.name).toLowerCase().includes(keyword))
-      : mods;
-    return groupMods(source);
-  }, [mods, keyword]);
-
   const counts: Partial<Record<View, number>> = {
     characters: mods.length,
     dumps: dumps.length,
   };
 
+  // 角色区常驻目录条目：默认角色目录（Mods\角色_<角色名>\）即使为空也显示，
+  // 其余按 mod 实际所在目录聚合（场景_ / 武器_ / 未收录目录等）
+  const charEntries = useMemo(() => {
+    const found = groupMods(mods);
+    const byId = new Map(found.map((group) => [group.id, group]));
+    const entries: ModGroup[] = defaultCharacterFolders().map((id) => ({
+      id,
+      label: folderLabel(id),
+      mods: byId.get(id)?.mods ?? [],
+    }));
+    for (const group of found) {
+      if (!entries.some((entry) => entry.id === group.id)) {
+        entries.push({ id: group.id, label: folderLabel(group.id), mods: group.mods });
+      }
+    }
+    return entries;
+  }, [mods]);
+
+  // 搜索时：目录名或目录内任一模型命中才显示该条目
+  const visibleEntries = keyword
+    ? charEntries.filter(
+        (entry) =>
+          entry.label.toLowerCase().includes(keyword) ||
+          entry.id.toLowerCase().includes(keyword) ||
+          entry.mods.some(
+            (mod) =>
+              displayModName(mod.name).toLowerCase().includes(keyword) ||
+              mod.name.toLowerCase().includes(keyword),
+          ),
+      )
+    : charEntries;
+
   const renderNavRow = (key: View) => {
-    const entry = NAV_ENTRIES.find((item) => item.key === key);
+    const entry = navEntries.find((item) => item.key === key);
     if (!entry) {
       return null;
     }
@@ -162,48 +196,32 @@ export const SidePanel = memo(function SidePanel({
               {mods.length > 0 && <span className="panel-item-count">{mods.length}</span>}
             </button>
 
-            {groups.length === 0 ? (
+            {visibleEntries.map((entry) => {
+              const active = keyword !== "" && entry.id.toLowerCase() === keyword;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`panel-item${active ? " active" : ""}`}
+                  onClick={() => onQueryChange(entry.id)}
+                  title={entry.label}
+                  aria-current={active ? "page" : undefined}
+                >
+                  <span className="panel-item-icon" aria-hidden="true" />
+                  <span className="panel-item-label">{entry.label}</span>
+                  {entry.mods.length > 0 && (
+                    <span className="panel-item-count">{entry.mods.length}</span>
+                  )}
+                </button>
+              );
+            })}
+
+            {keyword !== "" && visibleEntries.length === 0 && (
               <div className="panel-empty">
                 <InboxOutlined className="panel-empty-icon" aria-hidden="true" />
-                <p className="panel-empty-title">
-                  {mods.length === 0 ? "Mods 目录还是空的" : "没有匹配的模型 / 场景"}
-                </p>
-                <p className="panel-empty-hint">
-                  {mods.length === 0
-                    ? "把 .ini 与配套资源放进 Mods 目录即可"
-                    : "换个关键词试试"}
-                </p>
+                <p className="panel-empty-title">没有匹配的模型 / 场景</p>
+                <p className="panel-empty-hint">换个关键词试试</p>
               </div>
-            ) : (
-              groups.map((group) => {
-                const open = closedGroups[group.id] !== true;
-                return (
-                  <div className="panel-group" key={group.id}>
-                    {groupedHead(group.id, group.label, group.mods.length, true)}
-                    {open &&
-                      group.mods.map((mod) => {
-                        const label = displayModName(mod.name);
-                        return (
-                          <button
-                            key={mod.name}
-                            type="button"
-                            className={`panel-item panel-item-leaf${
-                              keyword && label.toLowerCase().includes(keyword) ? " active" : ""
-                            }`}
-                            onClick={() => onQueryChange(label)}
-                            title={mod.name}
-                          >
-                            <span
-                              className={`panel-mod-dot${mod.enabled ? "" : " off"}`}
-                              aria-hidden="true"
-                            />
-                            <span className="panel-item-label">{label}</span>
-                          </button>
-                        );
-                      })}
-                  </div>
-                );
-              })
             )}
           </>
         ) : view === "dumps" ? (
@@ -224,7 +242,7 @@ export const SidePanel = memo(function SidePanel({
           />
         ) : keyword ? (
           (() => {
-            const matched = NAV_ENTRIES.filter((entry) =>
+            const matched = navEntries.filter((entry) =>
               entry.label.toLowerCase().includes(keyword),
             );
             return matched.length > 0 ? (
@@ -239,7 +257,7 @@ export const SidePanel = memo(function SidePanel({
           })()
         ) : (
           NAV_GROUPS.map((group) => {
-            const entries = NAV_ENTRIES.filter((entry) => entry.group === group.id);
+            const entries = navEntries.filter((entry) => entry.group === group.id);
             const open = closedGroups[group.id] !== true;
             return (
               <div className="panel-group" key={group.id}>

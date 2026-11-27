@@ -68,7 +68,9 @@ export const ModList = memo(function ModList({
           <div className="fill-empty">
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={null} />
             <p className="fill-empty-title">Mods 目录还是空的</p>
-            <p className="fill-empty-hint">放入 .ini 与配套资源后会自动加载</p>
+            <p className="fill-empty-hint">
+              按 Mods\角色_角色名\ 归档（场景_ / 武器_ 同理）：mod 的 .ini 与配套资源放对应目录里
+            </p>
           </div>
         ) : (
           <List

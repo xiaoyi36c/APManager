@@ -14,6 +14,7 @@ use crate::install;
 use crate::keys;
 use crate::loader;
 use crate::mods;
+use crate::patcher;
 use crate::paths;
 use crate::spawn;
 
@@ -140,13 +141,14 @@ pub fn set_wallpaper(app: AppHandle, path: Option<String>) -> CmdResult<()> {
     config::set_wallpaper(&app, path)
 }
 
-/// 界面设置（主题 + 字号 + 自动更新）
+/// 界面设置（主题 + 字号 + 自动更新 + 开发者模式）
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSettings {
     pub theme: String,
     pub font_size: u8,
     pub auto_update: bool,
+    pub developer: bool,
 }
 
 #[tauri::command]
@@ -156,6 +158,7 @@ pub fn get_ui_settings(app: AppHandle) -> UiSettings {
         theme: cfg.theme.unwrap_or_else(|| "light".to_string()),
         font_size: cfg.font_size.unwrap_or(14),
         auto_update: cfg.auto_update.unwrap_or(false),
+        developer: cfg.developer_mode.unwrap_or(false),
     }
 }
 
@@ -165,8 +168,9 @@ pub fn set_ui_settings(
     theme: String,
     font_size: u8,
     auto_update: bool,
+    developer: bool,
 ) -> CmdResult<()> {
-    config::set_ui_settings(&app, &theme, font_size, auto_update)
+    config::set_ui_settings(&app, &theme, font_size, auto_update, developer)
 }
 
 /// 检查 3DMigoto 更新
@@ -548,6 +552,143 @@ pub fn list_mods(game_root: String) -> CmdResult<Vec<mods::ModInfo>> {
 #[tauri::command]
 pub fn create_desktop_shortcut() -> CmdResult<String> {
     crate::shortcut::create_desktop_shortcut()
+}
+
+// ---------------------------------------------------------------------------
+// 游戏下载安装（官方启动器协议，见 patcher.rs）
+// ---------------------------------------------------------------------------
+
+use tauri::State as TauriState;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatcherCheck {
+    /// not_installed | outdated | latest | busy
+    pub state: String,
+    pub release_version_code: Option<String>,
+    pub release_version_name: Option<String>,
+    /// 服务端标称包体大小（字节）
+    pub package_size: u64,
+    pub game_folder_name: String,
+    pub launch_entry: String,
+    pub local_version: Option<String>,
+    pub install_path: Option<String>,
+    pub free_space: Option<u64>,
+    /// 预计需要空间（包体 * 1.1）
+    pub need_space: u64,
+    pub paused: bool,
+}
+
+/// 查询服务端最新版本 + 本地状态 + 磁盘空间
+#[tauri::command]
+pub fn patcher_check(app: AppHandle, patcher: TauriState<'_, patcher::PatcherState>) -> CmdResult<PatcherCheck> {
+    let cfg = config::load(&app);
+    let install_path = cfg
+        .install_path
+        .filter(|p| !p.is_empty())
+        .or_else(|| cfg.game_path.filter(|p| !p.is_empty()));
+
+    let agent = patcher::api_agent();
+    let release = patcher::get_release_info(&agent)?;
+
+    let root = install_path.as_ref().map(std::path::PathBuf::from);
+    let local_version = root.as_deref().and_then(patcher::local_version);
+    let free_space = root
+        .as_deref()
+        .map(patcher::free_space)
+        .unwrap_or_else(|| None);
+
+    let state = if patcher.is_running() {
+        "busy"
+    } else if local_version.is_none() {
+        "not_installed"
+    } else if local_version.as_deref() != Some(release.version_code.as_str()) {
+        "outdated"
+    } else {
+        "latest"
+    };
+
+    Ok(PatcherCheck {
+        state: state.to_string(),
+        release_version_code: Some(release.version_code),
+        release_version_name: Some(release.version_name),
+        package_size: release.package_size,
+        game_folder_name: release.game_folder_name,
+        launch_entry: release.launch_entry,
+        local_version,
+        install_path,
+        free_space,
+        need_space: ((release.package_size as f64) * 1.1) as u64,
+        paused: patcher.is_paused(),
+    })
+}
+
+/// 开始下载/更新（path = 安装根目录）
+#[tauri::command]
+pub fn patcher_start(
+    app: AppHandle,
+    patcher: TauriState<'_, patcher::PatcherState>,
+    path: String,
+) -> CmdResult<String> {
+    let root = std::path::PathBuf::from(&path);
+    if !root.is_dir() {
+        fs::create_dir_all(&root).map_err(|e| format!("创建安装目录失败: {}", e))?;
+    }
+    config::save_install_path(&app, &path)?;
+
+    let agent = patcher::api_agent();
+    let cfg = patcher::get_package_config(&agent)?;
+    if cfg.download_mode != 2 {
+        return Err(format!("暂不支持服务端下载模式 {}（需要 REALITY=2）", cfg.download_mode));
+    }
+    let release = patcher::get_release_info(&agent)?;
+
+    let version = release.version_code.clone();
+    patcher::start_download(&patcher, app, root, cfg, version.clone())?;
+    Ok(version)
+}
+
+/// 下载引擎状态：idle | running | paused
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatcherRunState {
+    pub state: String,
+}
+
+#[tauri::command]
+pub fn patcher_state(patcher: TauriState<'_, patcher::PatcherState>) -> PatcherRunState {
+    let state = if !patcher.is_running() {
+        "idle"
+    } else if patcher.is_paused() {
+        "paused"
+    } else {
+        "running"
+    };
+    PatcherRunState {
+        state: state.to_string(),
+    }
+}
+
+#[tauri::command]
+pub fn patcher_pause(patcher: TauriState<'_, patcher::PatcherState>) {
+    patcher.pause();
+}
+
+#[tauri::command]
+pub fn patcher_resume(patcher: TauriState<'_, patcher::PatcherState>) {
+    patcher.resume();
+}
+
+#[tauri::command]
+pub fn patcher_cancel(patcher: TauriState<'_, patcher::PatcherState>) -> CmdResult<()> {
+    patcher.cancel();
+    Ok(())
+}
+
+/// 保存游戏下载安装目录
+#[tauri::command]
+pub fn save_install_path(app: AppHandle, path: String) -> CmdResult<()> {
+    config::save_install_path(&app, &path)
 }
 
 #[tauri::command]

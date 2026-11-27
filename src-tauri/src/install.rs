@@ -11,6 +11,7 @@ use crate::game::{
 };
 use crate::inject;
 use crate::injector::InjectMode;
+use crate::mods;
 use crate::paths;
 use crate::spawn;
 use crate::window::{focus_by_title_keyword, wait_for_game_window};
@@ -100,6 +101,19 @@ pub fn install(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, String>
     // 2) 工作目录骨架（APMI 从 d3dx.ini 同级目录找 Mods / ShaderFixes）
     for sub in ["Mods", "ShaderFixes"] {
         fs::create_dir_all(d3m.join(sub)).map_err(|e| format!("创建 {} 失败: {}", sub, e))?;
+    }
+    // 默认角色目录：Mods\角色_<角色名>\（promilia.wiki 角色图鉴中文名），
+    // 并顺手清掉旧版无前缀的空角色目录，避免侧栏出现两套条目
+    let created_dirs = mods::ensure_character_dirs(&d3m.join("Mods"));
+    let removed_dirs = mods::cleanup_legacy_character_dirs(&d3m.join("Mods"));
+    if created_dirs > 0 {
+        log.push(format!(
+            "已创建 {} 个角色目录（Mods\\角色_<角色名>\\）",
+            created_dirs
+        ));
+    }
+    if removed_dirs > 0 {
+        log.push(format!("已清理 {} 个旧版空角色目录", removed_dirs));
     }
     // 清理历史遗留的大日志（calls=1 排查日志可能膨胀到数 GB）
     let stale_log = d3m.join("d3d11_log.txt");
@@ -237,6 +251,9 @@ pub struct LaunchOutcome {
 pub enum LaunchMode {
     /// 直接启动：直接拉起 `AzurPromilia.exe`，跳过平台客户端
     Direct,
+    /// deep link：发送渠道 deep link，由渠道客户端拉起游戏
+    /// （TapTap 会话握手唯一可行的启动路线）
+    DeepLink,
     /// 经官方平台客户端拉起
     Launcher,
     /// 通过系统 shell 拉起启动器（原生方式异常时的备选）
@@ -248,6 +265,7 @@ pub enum LaunchMode {
 impl LaunchMode {
     pub fn parse(raw: &str) -> Self {
         match raw {
+            "deeplink" => Self::DeepLink,
             "launcher" => Self::Launcher,
             "shell" => Self::Shell,
             "manual" => Self::Manual,
@@ -553,6 +571,21 @@ pub fn launch_game(
             }
             Err(e) => log.push(format!("直接启动失败: {}，自动改用官方启动器", e)),
         }
+    }
+
+    // deep link 模式：发送渠道 deep link，由渠道客户端拉起游戏
+    //（TapTap 会话握手唯一可行的启动路线；由客户端拉起的游戏运行期注入会被
+    // ACE 拦截，finish_launch 会如实报告注入结果）
+    if mode == LaunchMode::DeepLink {
+        let Some(uri) = channel.deep_link else {
+            return Err(format!(
+                "{} 渠道不支持 deep link 启动，请改用其他启动方式",
+                channel.name
+            ));
+        };
+        log.push(format!("已发送 deep link（{}）", uri));
+        launch_deep_link(uri)?;
+        return finish_launch(loader_dir, inject_mode, log, timeout, String::new());
     }
 
     // 手动模式：不动启动器，等用户自己启动

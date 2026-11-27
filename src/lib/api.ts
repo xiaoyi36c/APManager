@@ -10,6 +10,7 @@ import type {
   LaunchSettings,
   LoaderUpdateInfo,
   ModItem,
+  PatcherCheck,
   Status,
   UiSettings,
 } from "../types";
@@ -43,6 +44,18 @@ export const api = {
   /** 启动游戏（注入 3DMigoto，游戏退出后自动还原） */
   launchGame: (gameRoot: string) =>
     guard(() => invoke<LaunchOutcome>("launch_game", { gameRoot })),
+  /** 官方启动器协议：版本 / 下载状态检查 */
+  patcherCheck: () => guard(() => invoke<PatcherCheck>("patcher_check")),
+  /** 开始下载 / 更新游戏（path = 安装根目录），返回目标版本号 */
+  patcherStart: (path: string) =>
+    guard(() => invoke<string>("patcher_start", { path })),
+  patcherState: () =>
+    guard(() => invoke<{ state: "idle" | "running" | "paused" }>("patcher_state")),
+  patcherPause: () => guard(() => invoke<void>("patcher_pause")),
+  patcherResume: () => guard(() => invoke<void>("patcher_resume")),
+  patcherCancel: () => guard(() => invoke<void>("patcher_cancel")),
+  saveInstallPath: (path: string) =>
+    guard(() => invoke<void>("save_install_path", { path })),
   /** 取消注入，把游戏目录还原为原版 */
   restoreLoader: (gameRoot: string) =>
     guard(() => invoke<string[]>("restore_loader", { gameRoot })),
@@ -87,13 +100,16 @@ export const api = {
   pickWallpaper: () => guard(() => invoke<string | null>("pick_wallpaper")),
   getUiSettings: () =>
     guard(async () => {
-      const raw = await invoke<{ theme: string; font_size: number; auto_update: boolean }>(
-        "get_ui_settings",
-      );
-      return normalizeUiSettings(raw.theme, raw.font_size, raw.auto_update);
+      const raw = await invoke<{
+        theme: string;
+        font_size: number;
+        auto_update: boolean;
+        developer: boolean;
+      }>("get_ui_settings");
+      return normalizeUiSettings(raw.theme, raw.font_size, raw.auto_update, raw.developer);
     }),
-  setUiSettings: (theme: string, fontSize: number, autoUpdate: boolean) =>
-    guard(() => invoke<void>("set_ui_settings", { theme, fontSize, autoUpdate })),
+  setUiSettings: (theme: string, fontSize: number, autoUpdate: boolean, developer: boolean) =>
+    guard(() => invoke<void>("set_ui_settings", { theme, fontSize, autoUpdate, developer })),
   getDebugState: (gameRoot: string) =>
     guard(() => invoke<DebugState>("get_debug_state", { gameRoot })),
   setDebugOption: (gameRoot: string, option: DebugOption, enabled: boolean) =>
@@ -125,11 +141,13 @@ function normalizeUiSettings(
   theme: string,
   fontSize: number,
   autoUpdate: boolean,
+  developer: boolean,
 ): UiSettings {
   return {
     theme: theme === "dark" || theme === "custom" ? theme : "light",
     fontSize: Math.min(18, Math.max(12, Math.round(fontSize) || 14)),
     autoUpdate: Boolean(autoUpdate),
+    developer: Boolean(developer),
   };
 }
 

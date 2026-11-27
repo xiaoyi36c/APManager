@@ -4,12 +4,14 @@ import { Tooltip } from "./SafeTooltip";
 
 import iconSource from "../../assets/icon-source.png";
 import type { View } from "../types";
-import { NAV_ENTRIES } from "./Nav";
+import type { NavEntry } from "./Nav";
 
 interface RailProps {
   view: View;
   /** 游戏是否在运行（首页图标角标） */
   gameRunning: boolean;
+  /** 可见导航项（开发者模式关闭时过滤掉抓取 / 调试） */
+  navEntries: NavEntry[];
   onSelect: (view: View) => void;
   onOpenRepo: () => void;
 }
@@ -18,6 +20,7 @@ interface RailProps {
 export const Rail = memo(function Rail({
   view,
   gameRunning,
+  navEntries,
   onSelect,
   onOpenRepo,
 }: RailProps) {
@@ -34,7 +37,7 @@ export const Rail = memo(function Rail({
       </button>
 
       <div className="rail-nav">
-        {NAV_ENTRIES.map((entry) => {
+        {navEntries.map((entry) => {
           const Icon = entry.icon;
           const active = view === entry.key;
           return (

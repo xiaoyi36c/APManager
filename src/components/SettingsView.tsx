@@ -25,6 +25,7 @@ interface SettingsViewProps {
   theme: UiTheme;
   fontSize: number;
   autoUpdate: boolean;
+  developer: boolean;
   launchMode: LaunchMode;
   launchTimeout: number;
   channel: string;
@@ -37,6 +38,7 @@ interface SettingsViewProps {
   onThemeChange: (theme: UiTheme) => void;
   onFontSizeChange: (size: number) => void;
   onAutoUpdateChange: (enabled: boolean) => void;
+  onDeveloperChange: (enabled: boolean) => void;
   onLaunchSettingsChange: (next: LaunchSettings) => void;
   onChannelChange: (id: string) => void;
   onInjectModeChange: (mode: InjectMode) => void;
@@ -47,16 +49,31 @@ interface SettingsViewProps {
   children: ReactNode;
 }
 
-const LAUNCH_MODE_OPTIONS: { label: string; value: LaunchMode }[] = [
-  { label: "直接启动", value: "direct" },
-  { label: "启动器", value: "launcher" },
-  { label: "Shell", value: "shell" },
-  { label: "手动", value: "manual" },
-];
+/** 各渠道可用的启动方式：TapTap 会话握手只认 deep link（TapTap）与手动 */
+const LAUNCH_MODE_OPTIONS: Record<string, { label: string; value: LaunchMode }[]> = {
+  taptap: [
+    { label: "TapTap", value: "deeplink" },
+    { label: "手动", value: "manual" },
+  ],
+  official: [
+    { label: "直接启动", value: "direct" },
+    { label: "启动器", value: "launcher" },
+    { label: "Shell", value: "shell" },
+    { label: "手动", value: "manual" },
+  ],
+  global: [
+    { label: "直接启动", value: "direct" },
+    { label: "启动器", value: "launcher" },
+    { label: "Shell", value: "shell" },
+    { label: "手动", value: "manual" },
+  ],
+};
 
 const LAUNCH_MODE_HINTS: Record<LaunchMode, string> = {
   direct:
     "直接启动：APManager 带渠道启动参数（如 TapTap 的 -start=azurpromilia_launcher）拉起 AzurPromilia.exe，跳过平台客户端；没起来会自动回退到「启动器」。",
+  deeplink:
+    "TapTap：发送 taptap:// deep link，由 TapTap 客户端拉起游戏（会话握手唯一可行的启动路线；客户端拉起的游戏运行期注入会被 ACE 拦截）。",
   launcher:
     "启动器：APManager 拉起渠道平台客户端，由你启动游戏，进程出现后自动注入。",
   shell:
@@ -94,6 +111,7 @@ export function SettingsView({
   theme,
   fontSize,
   autoUpdate,
+  developer,
   launchMode,
   launchTimeout,
   channel,
@@ -106,6 +124,7 @@ export function SettingsView({
   onThemeChange,
   onFontSizeChange,
   onAutoUpdateChange,
+  onDeveloperChange,
   onLaunchSettingsChange,
   onChannelChange,
   onInjectModeChange,
@@ -147,7 +166,7 @@ export function SettingsView({
               <Segmented
                 aria-label="启动方式"
                 value={launchMode}
-                options={LAUNCH_MODE_OPTIONS}
+                options={LAUNCH_MODE_OPTIONS[channel] ?? LAUNCH_MODE_OPTIONS.official}
                 onChange={(value) =>
                   onLaunchSettingsChange({
                     mode: value as LaunchMode,
@@ -320,6 +339,27 @@ export function SettingsView({
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             调整界面基准字号，立即生效并自动保存。
           </Typography.Text>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 16,
+              marginTop: 12,
+            }}
+          >
+            <div>
+              <Typography.Text strong style={{ fontSize: 13 }}>
+                开发者模式
+              </Typography.Text>
+              <br />
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                启用后侧栏显示「资源抓取」与「调试模式」
+              </Typography.Text>
+            </div>
+            <Switch checked={developer} onChange={onDeveloperChange} aria-label="开发者模式" />
+          </div>
         </Space>
       </Card>
 

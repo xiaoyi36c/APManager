@@ -10,6 +10,7 @@ mod loader;
 mod mods;
 mod net;
 mod overlay;
+mod patcher;
 mod paths;
 mod shortcut;
 mod spawn;
@@ -77,8 +78,16 @@ pub fn run() {
             commands::open_shaderfixes_dir,
             commands::list_mods,
             commands::toggle_mod,
-            commands::create_desktop_shortcut
+            commands::create_desktop_shortcut,
+            commands::patcher_check,
+            commands::patcher_start,
+            commands::patcher_state,
+            commands::patcher_pause,
+            commands::patcher_resume,
+            commands::patcher_cancel,
+            commands::save_install_path
         ])
+        .manage(patcher::PatcherState::default())
         .setup(|app| {
             // 初始化 3Dm 工作目录（%APPDATA%\APManager\Loader）：
             // 必须在任何命令使用 paths::d3m_dir() 之前完成，否则会退化成相对路径

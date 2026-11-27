@@ -1,35 +1,20 @@
 import type { ModItem } from "../types";
+import {
+  defaultCharacterFolders,
+  findCharacter,
+  folderLabel,
+  parseFolder,
+} from "./characters";
 
-/** 分组定义：按 Mod 名里的关键词归类（命中越靠前优先级越高） */
+/** 散装 mod 的关键词分组（未按角色目录整理时兜底） */
 export interface ModCategory {
   id: string;
   label: string;
   keywords: string[];
 }
 
-/** 角色管理侧栏的分组顺序：人物 → 场景 → 武器 → 特效 → 其它 */
-export const MOD_CATEGORIES: ModCategory[] = [
-  {
-    id: "character",
-    label: "人物模型",
-    keywords: [
-      "角色",
-      "人物",
-      "模型",
-      "时装",
-      "衣服",
-      "皮肤",
-      "捏脸",
-      "body",
-      "char",
-      "character",
-      "npc",
-      "hair",
-      "face",
-      "cloth",
-      "dress",
-    ],
-  },
+/** 根目录散文件的分组：场景 → 武器 → 特效 → 其它 */
+const FALLBACK_CATEGORIES: ModCategory[] = [
   {
     id: "scene",
     label: "场景",
@@ -60,7 +45,12 @@ export const MOD_CATEGORIES: ModCategory[] = [
   },
 ];
 
-export const OTHER_CATEGORY: ModCategory = { id: "other", label: "其它", keywords: [] };
+const OTHER_CATEGORY: ModCategory = { id: "other", label: "其它", keywords: [] };
+
+/** 名册顺序：默认角色目录（角色_<中文名>）按图鉴顺序排在最前 */
+const DEFAULT_RANK = new Map<string, number>(
+  defaultCharacterFolders().map((folder, index) => [folder, index]),
+);
 
 export interface ModGroup {
   id: string;
@@ -74,9 +64,20 @@ export function displayModName(name: string): string {
   return base.replace(/^DISABLED_/i, "").replace(/\.(ini|txt)$/i, "");
 }
 
+/** mod 的角色目录名：相对路径第一段（Mods\<角色名>\xxx.ini）；根目录散文件返回 null */
+export function characterFolder(name: string): string | null {
+  const parts = name.split(/[\\/]/);
+  return parts.length > 1 ? parts[0] : null;
+}
+
+/** 角色目录的分组标题：命中名册显示「中文名（英文名）」，其余原样 */
+function groupLabel(folder: string): string {
+  return folderLabel(folder);
+}
+
 function matchCategory(name: string): string {
   const lower = name.toLowerCase();
-  for (const category of MOD_CATEGORIES) {
+  for (const category of FALLBACK_CATEGORIES) {
     if (category.keywords.some((keyword) => lower.includes(keyword.toLowerCase()))) {
       return category.id;
     }
@@ -84,25 +85,64 @@ function matchCategory(name: string): string {
   return OTHER_CATEGORY.id;
 }
 
-/** 按关键词把 Mod 分组（空分组会被丢掉，保持固定顺序） */
+/**
+ * 按角色目录分组（Mods\<角色名>\…，名册角色按图鉴顺序、未知目录排后按字母序）；
+ * 根目录散文件退回关键词分组（场景 / 武器 / 特效 / 其它）。空分组会被丢掉。
+ */
 export function groupMods(mods: ModItem[]): ModGroup[] {
-  const buckets = new Map<string, ModItem[]>();
+  const characterBuckets = new Map<string, ModItem[]>();
+  const fallbackBuckets = new Map<string, ModItem[]>();
+
   for (const mod of mods) {
-    const id = matchCategory(`${mod.name} ${displayModName(mod.name)}`);
-    const list = buckets.get(id);
-    if (list) {
-      list.push(mod);
+    const folder = characterFolder(mod.name);
+    if (folder) {
+      const list = characterBuckets.get(folder);
+      if (list) {
+        list.push(mod);
+      } else {
+        characterBuckets.set(folder, [mod]);
+      }
     } else {
-      buckets.set(id, [mod]);
+      const id = matchCategory(`${mod.name} ${displayModName(mod.name)}`);
+      const list = fallbackBuckets.get(id);
+      if (list) {
+        list.push(mod);
+      } else {
+        fallbackBuckets.set(id, [mod]);
+      }
     }
   }
 
-  const ordered = [...MOD_CATEGORIES, OTHER_CATEGORY];
-  return ordered
-    .map((category) => ({
-      id: category.id,
-      label: category.label,
-      mods: buckets.get(category.id) ?? [],
-    }))
-    .filter((group) => group.mods.length > 0);
+  const rank = (folder: string): number => {
+    const preset = DEFAULT_RANK.get(folder);
+    if (preset !== undefined) {
+      return preset;
+    }
+    const { prefix } = parseFolder(folder);
+    if (prefix === "场景") {
+      return 800;
+    }
+    if (prefix) {
+      return 810;
+    }
+    return findCharacter(folder) ? 820 : 900;
+  };
+  const characterIds = [...characterBuckets.keys()].sort((a, b) => {
+    const diff = rank(a) - rank(b);
+    return diff !== 0 ? diff : a.localeCompare(b, "zh-Hans-CN");
+  });
+
+  const groups: ModGroup[] = characterIds.map((folder) => ({
+    id: folder,
+    label: groupLabel(folder),
+    mods: characterBuckets.get(folder) ?? [],
+  }));
+
+  for (const category of [...FALLBACK_CATEGORIES, OTHER_CATEGORY]) {
+    const list = fallbackBuckets.get(category.id);
+    if (list?.length) {
+      groups.push({ id: category.id, label: category.label, mods: list });
+    }
+  }
+  return groups;
 }

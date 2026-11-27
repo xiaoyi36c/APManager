@@ -18,6 +18,9 @@ import type {
   LoaderUpdateInfo,
   LogLevel,
   ModItem,
+  PatchProgress,
+  PatcherCheck,
+  PatcherRun,
   Status,
   UiSettings,
   UiTheme,
@@ -76,6 +79,7 @@ export function useLauncher() {
   const [uiTheme, setUiThemeState] = useState<UiTheme>("light");
   const [fontSize, setFontSizeState] = useState(14);
   const [autoUpdate, setAutoUpdateState] = useState(false);
+  const [developer, setDeveloperState] = useState(false);
   const [loaderUpdate, setLoaderUpdate] = useState<LoaderUpdateInfo | null>(null);
   const [launchMode, setLaunchModeState] = useState<LaunchMode>("direct");
   const [launchTimeout, setLaunchTimeoutState] = useState(30);
@@ -83,6 +87,10 @@ export function useLauncher() {
   const channelRef = useRef("taptap");
   const [installs, setInstalls] = useState<GameInstallOption[]>([]);
   const [channels, setChannelsList] = useState<{ id: string; name: string }[]>([]);
+  // 游戏下载安装（官方启动器协议）
+  const [patcherCheck, setPatcherCheck] = useState<PatcherCheck | null>(null);
+  const [patcherRun, setPatcherRun] = useState<PatcherRun>("idle");
+  const [patcherProgress, setPatcherProgress] = useState<PatchProgress | null>(null);
   const [injectMode, setInjectModeState] = useState<InjectMode>("direct");
   const [titlebarLight, setTitlebarLight] = useState(false);
   const [debug, setDebug] = useState<DebugState | null>(null);
@@ -94,6 +102,7 @@ export function useLauncher() {
   const uiThemeRef = useRef<UiTheme>("light");
   const fontSizeRef = useRef(14);
   const autoUpdateRef = useRef(false);
+  const developerRef = useRef(false);
   const debugRef = useRef<DebugState | null>(null);
   const wallpaperRef = useRef<string | null>(null);
 
@@ -101,9 +110,11 @@ export function useLauncher() {
     uiThemeRef.current = next.theme;
     fontSizeRef.current = next.fontSize;
     autoUpdateRef.current = next.autoUpdate;
+    developerRef.current = next.developer;
     setUiThemeState(next.theme);
     setFontSizeState(next.fontSize);
     setAutoUpdateState(next.autoUpdate);
+    setDeveloperState(next.developer);
   }, []);
 
   /** 采样壁纸标题栏区域亮度，决定标题栏用深色还是浅色图标 */
@@ -116,6 +127,17 @@ export function useLauncher() {
       .wallpaperTitlebarLight()
       .then(setTitlebarLight)
       .catch(() => setTitlebarLight(false));
+  }, []);
+
+  /** 拉取官方启动器协议的版本 / 下载状态（失败静默，界面按 null 处理） */
+  const refreshPatcherCheck = useCallback(() => {
+    api
+      .patcherCheck()
+      .then((check) => {
+        setPatcherCheck(check);
+        setPatcherRun(check.state === "busy" ? (check.paused ? "paused" : "running") : "idle");
+      })
+      .catch(() => undefined);
   }, []);
 
   // 事件回调里读取最新路径；用 effect 同步而非渲染期写 ref（并发渲染安全）
@@ -376,6 +398,9 @@ export function useLauncher() {
         }
       }
 
+      // 游戏版本 / 下载状态（官方启动器协议；无网络时静默）
+      refreshPatcherCheck();
+
       // 静默预载多平台安装列表（供「游戏目录」卡片选择）；无历史路径时顺便自动选用
       let found: GameInstallOption[] = [];
       try {
@@ -608,6 +633,96 @@ export function useLauncher() {
     };
   }, [launchGame]);
 
+  // 游戏下载引擎事件：进度、完成、出错
+  useEffect(() => {
+    if (!isTauri) {
+      return;
+    }
+    let disposed = false;
+    const unlistens: (() => void)[] = [];
+    const subs = [
+      listen<PatchProgress>("patcher-progress", (event) => {
+        setPatcherProgress(event.payload);
+        if (event.payload.phase !== "done") {
+          setPatcherRun("running");
+        }
+      }),
+      listen<string>("patcher-done", () => {
+        setPatcherRun("idle");
+        setPatcherProgress(null);
+        push("游戏下载 / 更新完成", "ok");
+        refreshPatcherCheck();
+        void refreshStatus();
+      }),
+      listen<string>("patcher-error", (event) => {
+        setPatcherRun("idle");
+        push(`下载出错: ${event.payload}`, "error");
+        refreshPatcherCheck();
+      }),
+    ];
+    for (const sub of subs) {
+      void sub
+        .then((fn) => {
+          if (disposed) {
+            fn();
+            return;
+          }
+          unlistens.push(fn);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      disposed = true;
+      unlistens.forEach((fn) => fn());
+    };
+  }, [push, refreshPatcherCheck, refreshStatus]);
+
+  /** 获取游戏 / 更新游戏：必要时先选目录，再启动下载引擎 */
+  const startGameDownload = useCallback(() => {
+    return run("download", async () => {
+      try {
+        let target = patcherCheck?.installPath ?? null;
+        if (!target) {
+          const picked = await api.pickGameFolder("D:\\");
+          if (!picked) {
+            push("已取消：未选择安装目录", "warn");
+            return;
+          }
+          target = picked;
+        }
+        await api.patcherStart(target);
+        setPatcherRun("running");
+        setPatcherProgress(null);
+        push("开始下载游戏…", "ok");
+      } catch (error) {
+        push(`开始下载失败: ${toErrorMessage(error)}`, "error");
+      }
+    });
+  }, [run, push, patcherCheck]);
+
+  const pauseGameDownload = useCallback(() => {
+    api.patcherPause().then(() => setPatcherRun("paused")).catch(() => undefined);
+  }, []);
+
+  const resumeGameDownload = useCallback(() => {
+    api
+      .patcherResume()
+      .then(() => setPatcherRun("running"))
+      .catch((error: unknown) => push(`恢复下载失败: ${toErrorMessage(error)}`, "error"));
+  }, [push]);
+
+  const cancelGameDownload = useCallback(() => {
+    api
+      .patcherCancel()
+      .then(() => {
+        setPatcherRun("idle");
+        setPatcherProgress(null);
+        push("已取消下载任务");
+        refreshPatcherCheck();
+      })
+      .catch((error: unknown) => push(`取消失败: ${toErrorMessage(error)}`, "error"));
+  }, [push, refreshPatcherCheck]);
+
   /** 保存启动方式 / 超时（本地立即生效 + 异步持久化） */
   const updateLaunchSettings = useCallback(
     (next: LaunchSettings) => {
@@ -647,8 +762,22 @@ export function useLauncher() {
           push(`切换渠道安装失败: ${toErrorMessage(error)}`, "warn");
         }
       })();
+
+      // 纠正与新渠道不兼容的启动方式（TapTap 只支持 TapTap / 手动）
+      const allowed: LaunchMode[] =
+        id === "taptap"
+          ? ["deeplink", "manual"]
+          : ["direct", "launcher", "shell", "manual"];
+      if (!allowed.includes(launchMode)) {
+        const next: LaunchMode = id === "taptap" ? "deeplink" : "direct";
+        setLaunchModeState(next);
+        api.setLaunchSettings(next, launchTimeout).catch(() => undefined);
+        push(
+          `已将启动方式调整为「${next === "deeplink" ? "TapTap" : "直接启动"}」（新渠道不支持原方式）`,
+        );
+      }
     },
-    [push, applyInstall],
+    [push, applyInstall, launchMode, launchTimeout],
   );
 
   /** 保存注入方式（Direct / Hook），下次启动生效 */
@@ -754,7 +883,7 @@ export function useLauncher() {
     (next: UiSettings) => {
       loadUiSettings(next);
       api
-        .setUiSettings(next.theme, next.fontSize, next.autoUpdate)
+        .setUiSettings(next.theme, next.fontSize, next.autoUpdate, next.developer)
         .catch((error: unknown) => {
           push(`保存界面设置失败: ${toErrorMessage(error)}`, "warn");
         });
@@ -768,6 +897,7 @@ export function useLauncher() {
         theme,
         fontSize: fontSizeRef.current,
         autoUpdate: autoUpdateRef.current,
+        developer: developerRef.current,
       });
     },
     [applyUiSettings],
@@ -775,15 +905,38 @@ export function useLauncher() {
 
   const setFontSize = useCallback(
     (size: number) => {
-      applyUiSettings({ theme: uiThemeRef.current, fontSize: size, autoUpdate: autoUpdateRef.current });
+      applyUiSettings({
+        theme: uiThemeRef.current,
+        fontSize: size,
+        autoUpdate: autoUpdateRef.current,
+        developer: developerRef.current,
+      });
     },
     [applyUiSettings],
   );
 
   const setAutoUpdate = useCallback(
     (enabled: boolean) => {
-      applyUiSettings({ theme: uiThemeRef.current, fontSize: fontSizeRef.current, autoUpdate: enabled });
+      applyUiSettings({
+        theme: uiThemeRef.current,
+        fontSize: fontSizeRef.current,
+        autoUpdate: enabled,
+        developer: developerRef.current,
+      });
       push(enabled ? "已开启 3DMigoto 自动更新" : "已关闭 3DMigoto 自动更新");
+    },
+    [applyUiSettings, push],
+  );
+
+  const setDeveloper = useCallback(
+    (enabled: boolean) => {
+      applyUiSettings({
+        theme: uiThemeRef.current,
+        fontSize: fontSizeRef.current,
+        autoUpdate: autoUpdateRef.current,
+        developer: enabled,
+      });
+      push(enabled ? "已开启开发者模式：侧栏显示抓取 / 调试入口" : "已关闭开发者模式");
     },
     [applyUiSettings, push],
   );
@@ -856,6 +1009,14 @@ export function useLauncher() {
     detect,
     installs,
     applyInstall,
+    patcherCheck,
+    patcherRun,
+    patcherProgress,
+    refreshPatcherCheck,
+    startGameDownload,
+    pauseGameDownload,
+    resumeGameDownload,
+    cancelGameDownload,
     browse,
     install,
     uninstall,
@@ -882,9 +1043,11 @@ export function useLauncher() {
     uiTheme,
     fontSize,
     autoUpdate,
+    developer,
     setUiTheme,
     setFontSize,
     setAutoUpdate,
+    setDeveloper,
     loaderUpdate,
     checkLoaderUpdate,
     performLoaderUpdate,

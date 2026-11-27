@@ -7,12 +7,19 @@ import {
   FileImageOutlined,
   FolderOpenOutlined,
   MoreOutlined,
+  PauseCircleOutlined,
   PlayCircleOutlined,
   RedoOutlined,
 } from "@ant-design/icons";
 
-import iconSource from "../../assets/icon-source.png";
-import type { BusyAction, LoaderUpdateInfo, Status } from "../types";
+import type {
+  BusyAction,
+  LoaderUpdateInfo,
+  PatchProgress,
+  PatcherCheck,
+  PatcherRun,
+  Status,
+} from "../types";
 
 interface HomeViewProps {
   /** 深色背景（自定义壁纸或深色主题），文字用浅色 */
@@ -23,8 +30,17 @@ interface HomeViewProps {
   busy: BusyAction;
   version: string | null;
   loaderUpdate: LoaderUpdateInfo | null;
+  /** 官方启动器协议的版本 / 下载状态 */
+  patcherCheck: PatcherCheck | null;
+  patcherRun: PatcherRun;
+  patcherProgress: PatchProgress | null;
   onLaunch: () => void;
   onInstall: () => void;
+  /** 获取游戏 / 更新游戏（官方启动器协议下载） */
+  onDownload: () => Promise<void>;
+  onPauseDownload: () => void;
+  onResumeDownload: () => void;
+  onCancelDownload: () => void;
   /** 「⋮」菜单：检查更新 */
   onCheckUpdate: () => Promise<void>;
   /** 「⋮」菜单：重新准备加载器（取消注入并清理旧版残留） */
@@ -34,6 +50,42 @@ interface HomeViewProps {
   onOpenMod: () => Promise<void>;
   onOpenShaderFixes: () => Promise<void>;
   onOpenGameDir: () => Promise<void>;
+}
+
+/** 字节 → 可读大小（GB 保留 1 位，不足 1GB 用 MB） */
+function fmtSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) {
+    return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+}
+
+/** 字节/秒 → 可读速率 */
+function fmtSpeed(bps: number): string {
+  if (bps >= 1024 ** 2) {
+    return `${(bps / 1024 ** 2).toFixed(1)} MB/s`;
+  }
+  if (bps > 0) {
+    return `${Math.max(1, Math.round(bps / 1024))} KB/s`;
+  }
+  return "—";
+}
+
+/** 剩余字节与速率 → 剩余时间 */
+function fmtEta(remaining: number, speed: number): string {
+  if (speed <= 0 || remaining <= 0) {
+    return "—";
+  }
+  const secs = Math.round(remaining / speed);
+  if (secs >= 3600) {
+    const h = Math.floor(secs / 3600);
+    const m = Math.round((secs % 3600) / 60);
+    return `${h} 小时 ${m} 分`;
+  }
+  if (secs >= 60) {
+    return `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`;
+  }
+  return `${secs} 秒`;
 }
 
 /**
@@ -47,8 +99,15 @@ export function HomeView({
   busy,
   version,
   loaderUpdate,
+  patcherCheck,
+  patcherRun,
+  patcherProgress,
   onLaunch,
   onInstall,
+  onDownload,
+  onPauseDownload,
+  onResumeDownload,
+  onCancelDownload,
   onCheckUpdate,
   onRestore,
   onAddShortcut,
@@ -60,6 +119,12 @@ export function HomeView({
   // 已安装且无加载器更新时隐藏；有更新时显示「更新」
   const showInstall = !status.installed || loaderUpdate?.hasUpdate === true;
   const installLabel = status.installed ? "更新加载器" : "准备加载器";
+
+  // 游戏本体下载状态机（官方启动器协议）
+  const downloading = patcherRun !== "idle";
+  const gameMissing = patcherCheck?.state === "not_installed";
+  const gameOutdated = patcherCheck?.state === "outdated";
+  const patcherLocked = downloading || locked;
 
   // 运行状态（常驻显示）
   const runtime = !status.installed
@@ -120,6 +185,17 @@ export function HomeView({
     }
   };
 
+  // 下载进度（下载中才显示）
+  const progress = patcherProgress;
+  const dlPercent =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
+      : 0;
+  const diskShort =
+    patcherCheck?.freeSpace != null &&
+    patcherCheck.needSpace > 0 &&
+    patcherCheck.freeSpace < patcherCheck.needSpace;
+
   const currentStatus = hint ?? runtime;
 
   return (
@@ -145,61 +221,137 @@ export function HomeView({
           </div>
           {subtitle && <p className="home-subtitle">{subtitle}</p>}
         </section>
-
-        <div className="home-visual" aria-hidden="true">
-          <span className="home-orbit home-orbit-outer" />
-          <span className="home-orbit home-orbit-inner" />
-          <span className="home-visual-star home-visual-star-one" />
-          <span className="home-visual-star home-visual-star-two" />
-          <div className="home-emblem">
-            <img src={iconSource} alt="" />
-          </div>
-          <span className="home-visual-caption">Create beyond the stars</span>
-        </div>
       </div>
 
       <section className="home-dock" aria-label="游戏启动操作">
-        <div className="home-dock-copy">
-          <strong>{status.gameRunning ? "游戏正在运行" : "准备好后就出发"}</strong>
-          <span>
-            {status.gameRunning
-              ? "可在调试页使用游戏内按键与实时工具。"
-              : "首次启动会自动准备加载器，游戏目录始终保持原版。"}
-          </span>
-        </div>
+        {downloading && progress ? (
+          <div className="home-dl">
+            <div className="home-dl-head">
+              <strong>
+                {progress.phase === "verify"
+                  ? "校验中…"
+                  : gameOutdated
+                    ? "更新中"
+                    : "下载中"}
+              </strong>
+              <span className="home-dl-file">{progress.file || "准备中…"}</span>
+              <span className="home-dl-meta">
+                {dlPercent}% · {fmtSize(progress.downloaded)} / {fmtSize(progress.total)} ·{" "}
+                {fmtSpeed(progress.speed)} · 剩余{" "}
+                {fmtEta(progress.total - progress.downloaded, progress.speed)}
+              </span>
+            </div>
+            <div className="home-dl-bar" role="progressbar" aria-valuenow={dlPercent} aria-valuemin={0} aria-valuemax={100}>
+              <span style={{ width: `${dlPercent}%` }} />
+            </div>
+          </div>
+        ) : (
+          <div className="home-dock-copy">
+            <strong>
+              {status.gameRunning
+                ? "游戏正在运行"
+                : gameMissing
+                  ? "还没有安装游戏本体"
+                  : gameOutdated
+                    ? `发现新版本 ${patcherCheck?.releaseVersionName ?? ""}`
+                    : "准备好后就出发"}
+            </strong>
+            <span>
+              {status.gameRunning
+                ? "可在调试页使用游戏内按键与实时工具。"
+                : gameMissing
+                  ? diskShort
+                    ? "目标磁盘空间不足，请更换安装目录。"
+                    : `游戏包体约 ${fmtSize(patcherCheck?.packageSize ?? 0)}，点击「获取游戏」选择安装目录开始下载。`
+                  : gameOutdated
+                    ? diskShort
+                      ? "目标磁盘空间不足，请先释放空间。"
+                      : "点击「更新游戏」下载新版本，已下载的文件会自动跳过。"
+                    : "首次启动会自动准备加载器，游戏目录始终保持原版。"}
+            </span>
+          </div>
+        )}
         <div className="home-actions">
-          {showInstall && (
-            <Button
-              size="large"
-              ghost={onDark}
-              onClick={onInstall}
-              loading={busy === "install"}
-              disabled={locked && busy !== "install"}
-              title={
-                status.installed
-                  ? "刷新加载器缓存并迁移 Mods / ShaderFixes"
-                  : "准备工作目录（也可直接点「启动游戏」自动完成）"
-              }
-            >
-              {installLabel}
-            </Button>
+          {downloading ? (
+            <>
+              {patcherRun === "paused" ? (
+                <Button
+                  size="large"
+                  type="primary"
+                  icon={<PlayCircleOutlined aria-hidden="true" />}
+                  onClick={onResumeDownload}
+                >
+                  继续
+                </Button>
+              ) : (
+                <Button
+                  size="large"
+                  icon={<PauseCircleOutlined aria-hidden="true" />}
+                  onClick={onPauseDownload}
+                >
+                  暂停
+                </Button>
+              )}
+              <Button size="large" ghost={onDark} onClick={onCancelDownload}>
+                取消
+              </Button>
+            </>
+          ) : (
+            <>
+              {(gameMissing || gameOutdated) && (
+                <Button
+                  type="primary"
+                  size="large"
+                  className="home-launch"
+                  icon={<CloudDownloadOutlined aria-hidden="true" />}
+                  onClick={() => void onDownload()}
+                  loading={busy === "download"}
+                  disabled={locked && busy !== "download"}
+                  title={
+                    gameMissing
+                      ? "选择安装目录并开始下载游戏本体"
+                      : "下载新版本（已完成的文件自动跳过）"
+                  }
+                >
+                  {gameMissing ? "获取游戏" : "更新游戏"}
+                </Button>
+              )}
+              {showInstall && !gameMissing && (
+                <Button
+                  size="large"
+                  ghost={onDark}
+                  onClick={onInstall}
+                  loading={busy === "install"}
+                  disabled={patcherLocked && busy !== "install"}
+                  title={
+                    status.installed
+                      ? "刷新加载器缓存并迁移 Mods / ShaderFixes"
+                      : "准备工作目录（也可直接点「启动游戏」自动完成）"
+                  }
+                >
+                  {installLabel}
+                </Button>
+              )}
+              {!gameMissing && (
+                <Button
+                  type="primary"
+                  size="large"
+                  className="home-launch"
+                  icon={<PlayCircleOutlined aria-hidden="true" />}
+                  onClick={onLaunch}
+                  loading={busy === "launch"}
+                  disabled={patcherLocked}
+                  title={
+                    status.installed
+                      ? "把 3DMigoto 注入游戏进程并启动，游戏目录不落文件"
+                      : "首次启动会自动准备加载器，然后注入 3DMigoto"
+                  }
+                >
+                  启动游戏
+                </Button>
+              )}
+            </>
           )}
-          <Button
-            type="primary"
-            size="large"
-            className="home-launch"
-            icon={<PlayCircleOutlined aria-hidden="true" />}
-            onClick={onLaunch}
-            loading={busy === "launch"}
-            disabled={locked}
-            title={
-              status.installed
-                ? "把 3DMigoto 注入游戏进程并启动，游戏目录不落文件"
-                : "首次启动会自动准备加载器，然后注入 3DMigoto"
-            }
-          >
-            启动游戏
-          </Button>
           <Dropdown
             trigger={["click"]}
             placement="topRight"

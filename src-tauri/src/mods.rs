@@ -5,6 +5,69 @@ use serde::Serialize;
 
 const DISABLED_PREFIX: &str = "DISABLED_";
 
+/// 默认角色目录（前置「角色_」+ promilia.wiki 角色图鉴中文名，与前端 src/lib/characters.ts 保持一致）。
+/// 准备 Mods 时铺好 `Mods\角色_<角色名>\` 二级目录，mod 按角色归档。
+pub const CHARACTER_FOLDERS: [&str; 25] = [
+    "角色_星临者（女）",
+    "角色_星临者（男）",
+    "角色_寒悠悠",
+    "角色_洛卿",
+    "角色_芃芃",
+    "角色_佩佩",
+    "角色_涂山小玉",
+    "角色_兰香子",
+    "角色_莉莉",
+    "角色_红宝石",
+    "角色_源千代",
+    "角色_西芙莉雅",
+    "角色_米砂",
+    "角色_阿比",
+    "角色_忒拉拉",
+    "角色_璐璐卡",
+    "角色_米蒂",
+    "角色_卡塔露",
+    "角色_末音",
+    "角色_夏儿",
+    "角色_法兰塔",
+    "角色_姬瑟贝露",
+    "角色_艾妮丝",
+    "角色_枫糖",
+    "角色_诺诺",
+];
+
+/// 在 Mods 下创建缺失的角色目录，返回本次新建的数量
+pub fn ensure_character_dirs(mods_root: &Path) -> usize {
+    let mut created = 0;
+    for name in CHARACTER_FOLDERS {
+        let dir = mods_root.join(name);
+        if !dir.is_dir() && fs::create_dir_all(&dir).is_ok() {
+            created += 1;
+        }
+    }
+    created
+}
+
+/// 清理旧版无前缀的纯中文名角色目录（仅当目录为空时移除，避免侧栏出现重复条目）
+pub fn cleanup_legacy_character_dirs(mods_root: &Path) -> usize {
+    let mut removed = 0;
+    for name in CHARACTER_FOLDERS {
+        // 剥掉「角色_」前缀得到旧目录名
+        let legacy = match name.strip_prefix("角色_") {
+            Some(rest) => rest,
+            None => continue,
+        };
+        let dir = mods_root.join(legacy);
+        let is_empty_dir = dir.is_dir()
+            && fs::read_dir(&dir)
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(false);
+        if is_empty_dir && fs::remove_dir(&dir).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Mods / ShaderFixes 都在 APManager 侧的工作目录里（注入式加载，游戏目录零文件），
 /// 因此这里忽略传入的游戏目录，统一指向 3Dm 工作目录
 fn work_dir(_game_root: &Path) -> PathBuf {

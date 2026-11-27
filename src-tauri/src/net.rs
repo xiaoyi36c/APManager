@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-const USER_AGENT: &str = "APManager-Launcher";
+pub const USER_AGENT: &str = "APManager-Launcher";
 
 /// 下载文件到指定路径
 pub fn download_to(url: &str, dest: &Path) -> Result<(), String> {

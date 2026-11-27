@@ -25,11 +25,12 @@ export interface Status {
  * 启动方式（借鉴 XXMI：Native / Shell / Manual）
  *
  * - direct：APManager 直接启动游戏 exe，跳过平台客户端
+ * - deeplink：发送渠道 deep link，由渠道客户端拉起游戏（TapTap 唯一可行启动路线）
  * - launcher：拉起官方平台客户端，由用户在平台内启动游戏，进程出现后自动注入
  * - shell：通过系统 shell 拉起启动器（原生方式异常时的备选）
  * - manual：只注入加载器，用户自己启动游戏
  */
-export type LaunchMode = "direct" | "launcher" | "shell" | "manual";
+export type LaunchMode = "direct" | "deeplink" | "launcher" | "shell" | "manual";
 
 export interface LaunchSettings {
   mode: LaunchMode;
@@ -109,6 +110,7 @@ export type BusyAction =
   | "update"
   | "note"
   | "shortcut"
+  | "download"
   | null;
 
 /** 侧边菜单对应的页面 */
@@ -144,10 +146,43 @@ export type LogFilter = LogLevel | "all";
 /** 界面主题：浅色 / 深色 / 自定义壁纸 */
 export type UiTheme = "light" | "dark" | "custom";
 
+/** 官方启动器协议：版本 / 下载检查结果（patcher_check） */
+export interface PatcherCheck {
+  /** not_installed | outdated | latest | busy */
+  state: "not_installed" | "outdated" | "latest" | "busy";
+  releaseVersionCode: string | null;
+  releaseVersionName: string | null;
+  /** 服务端标称包体（字节） */
+  packageSize: number;
+  gameFolderName: string;
+  launchEntry: string;
+  localVersion: string | null;
+  installPath: string | null;
+  freeSpace: number | null;
+  /** 预计需要空间（包体 × 1.1） */
+  needSpace: number;
+  paused: boolean;
+}
+
+/** 下载引擎进度（patcher-progress 事件） */
+export interface PatchProgress {
+  phase: "check" | "download" | "verify" | "done";
+  downloaded: number;
+  total: number;
+  /** 字节/秒 */
+  speed: number;
+  file: string;
+}
+
+/** 下载引擎运行态 */
+export type PatcherRun = "idle" | "running" | "paused";
+
 export interface UiSettings {
   theme: UiTheme;
   fontSize: number;
   autoUpdate: boolean;
+  /** 开发者模式：显示资源抓取与调试模式导航 */
+  developer: boolean;
 }
 
 /** 3DMigoto 更新检测结果 */
