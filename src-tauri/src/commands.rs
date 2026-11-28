@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::AppHandle;
 
+use crate::apmi;
 use crate::config;
 use crate::debug;
 use crate::game;
@@ -25,7 +26,8 @@ pub type CmdResult<T> = Result<T, String>;
 pub struct AppInfo {
     pub version: String,
     pub game_exe: String,
-    pub resources_ok: bool,
+    /// APMI 运行时是否已就绪（安装包不再随附，由用户在软件内下载）
+    pub apmi_ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,7 +44,7 @@ pub struct Status {
     pub game_running: bool,
     pub installed_at: Option<u64>,
     pub apmanager_version: Option<String>,
-    /// 当前生效的加载器版本（无网络查询，直接读配置/随包版本）
+    /// 当前生效的加载器版本（无网络查询，直接读安装记录 / 配置）
     pub loader_version: String,
 }
 
@@ -51,7 +53,7 @@ pub fn app_info(app: AppHandle) -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         game_exe: game::GAME_EXE.to_string(),
-        resources_ok: paths::resources_dir(&app).join("Loader").is_dir(),
+        apmi_ready: apmi::status(&app).installed,
     }
 }
 
@@ -183,6 +185,22 @@ pub fn check_loader_update(app: AppHandle) -> CmdResult<loader::UpdateInfo> {
 #[tauri::command]
 pub fn update_loader(app: AppHandle) -> CmdResult<Vec<String>> {
     loader::update(&app)
+}
+
+/// APMI 运行时安装状态（版本 / 缺失文件 / 目录）
+#[tauri::command]
+pub fn apmi_status(app: AppHandle) -> apmi::ApmiStatus {
+    apmi::status(&app)
+}
+
+/// 下载并安装最新 APMI 运行时
+///
+/// 下载是阻塞操作，放到阻塞线程池执行，避免占住主线程导致界面卡住。
+#[tauri::command]
+pub async fn apmi_install(app: AppHandle) -> CmdResult<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || apmi::install(&app))
+        .await
+        .map_err(|e| format!("下载任务异常: {}", e))?
 }
 
 /// 3DMigoto 调试开关当前状态（读 d3dx.ini）

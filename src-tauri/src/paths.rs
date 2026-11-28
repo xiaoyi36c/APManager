@@ -6,18 +6,118 @@ use tauri::{AppHandle, Manager};
 /// 3DMigoto 工作目录（`d3dx.ini` / `Mods` / `ShaderFixes` 都在这里，游戏目录零文件）
 static D3M_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// 应用配置目录（Windows 下为 %APPDATA%\APManager）
+/// 应用数据根目录（`<安装目录>\data` 或 `%APPDATA%\APManager`），只解析一次
+static DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// 应用数据目录：
+/// - 安装版优先 `<exe 同级>\data`，让 Mods / ShaderFixes / 配置都跟着安装目录走
+/// - 开发期（debug 构建）或安装目录不可写（如 perMachine 装进 Program Files）时，
+///   回退 `%APPDATA%\APManager`
+///
+/// 首次切到便携目录时会把 `%APPDATA%\APManager` 里的旧数据搬过去，见 [`migrate_legacy`]。
 pub fn config_dir(app: &AppHandle) -> PathBuf {
-    app.path()
+    if let Some(root) = DATA_ROOT.get() {
+        return root.clone();
+    }
+    let legacy = app
+        .path()
         .app_config_dir()
-        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default())
+        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
+    let root = match portable_data_dir() {
+        Some(dir) => {
+            for line in migrate_legacy(&legacy, &dir) {
+                eprintln!("[apmanager] {}", line);
+            }
+            dir
+        }
+        None => legacy,
+    };
+    let _ = std::fs::create_dir_all(&root);
+    let _ = DATA_ROOT.set(root.clone());
+    root
+}
+
+/// 便携数据目录：`<exe 目录>\data`。
+/// 开发期沿用 `%APPDATA%`，避免把运行数据写进 target 目录；目录不可写时返回 None。
+fn portable_data_dir() -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    let dir = std::env::current_exe().ok()?.parent()?.join("data");
+    if !dir_writable(&dir) {
+        return None;
+    }
+    Some(dir)
+}
+
+/// 目录可写探测：创建目录并试写一个探针文件
+fn dir_writable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".apmanager-write-test");
+    match std::fs::File::create(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// 首次启用便携目录时，把 `%APPDATA%\APManager` 的旧数据搬过来：
+/// 先复制（逐个文件校验失败即整体放弃），全部成功后再删旧目录，避免搬一半丢数据。
+fn migrate_legacy(legacy: &Path, target: &Path) -> Vec<String> {
+    let mut log: Vec<String> = Vec::new();
+    if !legacy.is_dir() || legacy == target {
+        return log;
+    }
+    // 目标里已经有数据就不再迁移，防止覆盖用户后续的改动
+    if target.join("Loader").is_dir() || target.join("config.json").is_file() {
+        return log;
+    }
+
+    let legacy_loader = legacy.join("Loader");
+    if legacy_loader.is_dir() {
+        let dst = target.join("Loader");
+        match sync_dir(&legacy_loader, &dst) {
+            Ok(files) => match std::fs::remove_dir_all(&legacy_loader) {
+                Ok(()) => log.push(format!(
+                    "已将 {} 个加载器 / Mod 文件迁移到 {}",
+                    files.len(),
+                    dst.display()
+                )),
+                Err(e) => log.push(format!(
+                    "已复制到 {}，但清理旧目录失败（不影响使用）: {}",
+                    dst.display(),
+                    e
+                )),
+            },
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dst);
+                log.push(format!("迁移旧数据失败，继续使用 %APPDATA%: {}", e));
+            }
+        }
+    }
+
+    for name in ["config.json", "state.json"] {
+        let from = legacy.join(name);
+        if from.is_file() && std::fs::copy(&from, target.join(name)).is_ok() {
+            let _ = std::fs::remove_file(&from);
+        }
+    }
+
+    // 搬空后旧目录若为空则顺手删掉，别在 C 盘留个空壳（非空时 remove_dir 会失败，安全）
+    let _ = std::fs::remove_dir(legacy);
+    log
 }
 
 pub fn config_file(app: &AppHandle) -> PathBuf {
     config_dir(app).join("config.json")
 }
 
-/// 3DMigoto 工作目录：`%APPDATA%\APManager\Loader`
+/// 3DMigoto 工作目录：`<数据根>\Loader`
+/// （安装版是 `<安装目录>\data\Loader`，回退时是 `%APPDATA%\APManager\Loader`）
 ///
 /// 注入式加载的关键：`d3dx.ini` 里的 `include_recursive = Mods`、
 /// `override_directory=ShaderFixes` 都是相对 ini 的路径，
@@ -35,9 +135,17 @@ pub fn d3m_dir() -> PathBuf {
 }
 
 /// 初始化工作目录（启动时调用一次），并返回该目录
+///
+/// 安装版为 `<安装目录>\data\Loader`（Mods / ShaderFixes 与安装目录同盘），
+/// 回退时与开发期一致：`%APPDATA%\APManager\Loader`
 pub fn init_d3m_dir(app: &AppHandle) -> PathBuf {
     let dir = config_dir(app).join("Loader");
     let _ = std::fs::create_dir_all(&dir);
+    // 安装包不再带 Resources，Mods / ShaderFixes 骨架由程序启动时创建，
+    // 保证用户首次打开就能在文件管理器里看到两个目录
+    for sub in ["Mods", "ShaderFixes"] {
+        let _ = std::fs::create_dir_all(dir.join(sub));
+    }
     let _ = D3M_DIR.set(dir.clone());
     dir
 }
@@ -48,18 +156,13 @@ pub fn loader_dir(_app: &AppHandle) -> PathBuf {
     d3m_dir()
 }
 
-/// 随包的加载器文件来源（只读资源目录）
-pub fn bundled_loader_dir(app: &AppHandle) -> PathBuf {
-    resources_dir(app).join("Loader")
-}
-
-/// 工作目录里的加载器文件是否齐全
+/// 工作目录里的加载器文件是否齐全（运行时由 [`crate::apmi`] 下载安装）
 pub fn loader_files_ready() -> bool {
     let dir = d3m_dir();
     LOADER_FILES.iter().all(|file| dir.join(file).is_file())
 }
 
-/// 加载器所需文件：APMI 运行时（3DMigoto fork，含 APMIv1 API）
+/// APMI 运行时所需文件（3DMigoto fork，含 APMIv1 API）
 ///
 /// 注意：注入器（原 h3dloader.dll）已改为 APManager 内置原生实现，不再分发；
 /// 也不含 `d3dcompiler_46.dll` 与 `3dmloader.dll`（NSMMI 遗留）、bo3b 原版
@@ -70,22 +173,12 @@ const LOADER_FILES: [&str; 3] = [
     "d3dx.ini",
 ];
 
-/// 随包分发的框架目录（d3dx.ini `include = Core\APMI\main.ini` 相对引用）
-const FRAMEWORK_DIRS: [&str; 1] = ["Core"];
-
-/// 确保工作目录里存在加载器文件：缺失或与随包版本不一致时从资源目录复制
-///
-/// 用文件大小判断是否需要刷新：随包加载器升级（例如换了配套的 d3d11.dll）后，
-/// 工作目录里的旧文件会被自动替换，否则注入的仍是旧 dll。
-pub fn ensure_loader_files(app: &AppHandle) -> Result<Vec<String>, String> {
-    let dir = d3m_dir();
-    let src_dir = bundled_loader_dir(app);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 3Dm 工作目录失败: {}", e))?;
-
+/// 清理旧版随包资源遗留在工作目录里的文件：
+/// - `Core\EFMI`：APMI 框架 fork 自 EFMI 后废弃
+/// - `h3dloader.dll`：注入器已内置原生实现
+pub fn cleanup_legacy_loader(dir: &Path) -> Vec<String> {
     let mut log: Vec<String> = Vec::new();
 
-    // 迁移：APMI 框架 fork 自 EFMI 后，清理工作目录里的旧 Core\EFMI
-    // （sync_dir 只增不删，不清理的话旧框架会一直残留在磁盘上）
     let legacy_efmi = dir.join("Core").join("EFMI");
     if legacy_efmi.is_dir() {
         match std::fs::remove_dir_all(&legacy_efmi) {
@@ -94,7 +187,6 @@ pub fn ensure_loader_files(app: &AppHandle) -> Result<Vec<String>, String> {
         }
     }
 
-    // 迁移：注入器已内置原生实现，清理工作目录里的旧 h3dloader.dll
     let legacy_h3d = dir.join("h3dloader.dll");
     if legacy_h3d.is_file() {
         match std::fs::remove_file(&legacy_h3d) {
@@ -103,38 +195,7 @@ pub fn ensure_loader_files(app: &AppHandle) -> Result<Vec<String>, String> {
         }
     }
 
-    for file in LOADER_FILES {
-        let src = src_dir.join(file);
-        if !src.is_file() {
-            return Err(format!("安装包缺少加载器文件: {}", src.display()));
-        }
-        let dst = dir.join(file);
-        let same = dst
-            .metadata()
-            .ok()
-            .zip(src.metadata().ok())
-            .map(|(a, b)| a.len() == b.len())
-            .unwrap_or(false);
-        if same {
-            continue;
-        }
-        std::fs::copy(&src, &dst).map_err(|e| format!("准备 {} 失败: {}", file, e))?;
-        log.push(format!("已准备 {}", file));
-    }
-
-    // 同步框架目录（Core\APMI\**）：逐文件按大小比对，随包更新后自动刷新
-    for framework in FRAMEWORK_DIRS {
-        let src_root = src_dir.join(framework);
-        if !src_root.is_dir() {
-            return Err(format!("安装包缺少框架目录: {}", src_root.display()));
-        }
-        for line in sync_dir(&src_root, &dir.join(framework))? {
-            log.push(line);
-        }
-    }
-
-    log.push(format!("3Dm 工作目录: {}", dir.display()));
-    Ok(log)
+    log
 }
 
 /// 递归同步目录：复制缺失或大小不一致的文件（绝不删除工作目录里的用户文件）
@@ -167,51 +228,48 @@ fn sync_dir(src: &Path, dst: &Path) -> Result<Vec<String>, String> {
     Ok(copied)
 }
 
-/// 定位随安装包分发的 Resources 目录：
-/// 打包后位于 <resource_dir>/Resources；开发期 exe 在 src-tauri/target/debug/，
-/// 需向上逐级回退到项目根的 Resources
-pub fn resources_dir(app: &AppHandle) -> PathBuf {
-    let mut candidates: Vec<PathBuf> = Vec::new();
+/// APMI 运行时不再随安装包分发，由 [`crate::apmi`] 从 GitHub Release 下载到
+/// 工作目录；因此这里不再需要定位随包 Resources 目录。
 
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        candidates.push(resource_dir.join("Resources"));
-        // 开发期 resource_dir = target/debug：逐级向上覆盖到项目根
-        let mut parent = resource_dir.clone();
-        for _ in 0..4 {
-            parent = parent.join("..");
-            candidates.push(parent.join("Resources"));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("Resources"));
-            let mut parent = dir.to_path_buf();
-            for _ in 0..4 {
-                parent = parent.join("..");
-                candidates.push(parent.join("Resources"));
-            }
-        }
-    }
-    // 工作目录兜底
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("Resources"));
-        let mut parent = cwd;
-        for _ in 0..2 {
-            parent = parent.join("..");
-            candidates.push(parent.join("Resources"));
-        }
-    }
-    // 编译期项目根兜底：编译缓存（CARGO_TARGET_DIR）被挪到其他盘时，
-    // exe 向上回退找不到项目根，用 manifest 路径定位（src-tauri 的上一级）
-    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
-        candidates.push(root.join("Resources"));
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    for candidate in candidates {
-        if candidate.join("Loader").is_dir() {
-            return candidate;
-        }
-    }
+    /// 首次切到便携目录：Loader（含 Mods）与 config.json 都要搬过去，旧目录清空；
+    /// 目标已有数据时不再重复迁移
+    #[test]
+    fn migrate_legacy_moves_loader_and_config() {
+        let base = std::env::temp_dir().join(format!("apmanager-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let legacy = base.join("roaming");
+        let target = base.join("data");
 
-    PathBuf::from("Resources")
+        std::fs::create_dir_all(legacy.join("Loader").join("Mods").join("角色_佩佩")).unwrap();
+        std::fs::write(legacy.join("Loader").join("Mods").join("角色_佩佩").join("model.ini"), b"m")
+            .unwrap();
+        std::fs::write(legacy.join("Loader").join("d3dx.ini"), b"ini").unwrap();
+        std::fs::write(legacy.join("config.json"), b"{}").unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+
+        let log = migrate_legacy(&legacy, &target);
+        assert!(!log.is_empty());
+        assert!(target
+            .join("Loader")
+            .join("Mods")
+            .join("角色_佩佩")
+            .join("model.ini")
+            .is_file());
+        assert!(target.join("Loader").join("d3dx.ini").is_file());
+        assert!(target.join("config.json").is_file());
+        assert!(!legacy.join("Loader").exists());
+        assert!(!legacy.join("config.json").exists());
+
+        // 目标已有数据：保持原样，不覆盖、不搬新文件
+        std::fs::create_dir_all(legacy.join("Loader")).unwrap();
+        std::fs::write(legacy.join("Loader").join("later.txt"), b"later").unwrap();
+        assert!(migrate_legacy(&legacy, &target).is_empty());
+        assert!(!target.join("Loader").join("later.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

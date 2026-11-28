@@ -188,17 +188,10 @@ pub fn set_inject_mode(app: &AppHandle, mode: &str) -> Result<(), String> {
     store(app, &cfg)
 }
 
-/// 记录在线更新后的 3DMigoto 版本
+/// 记录在线更新后的 APMI 运行时版本
 pub fn set_loader_version(app: &AppHandle, version: &str) -> Result<(), String> {
     let mut cfg = load(app);
     cfg.loader_version = Some(version.to_string());
     cfg.updated = now_secs();
     store(app, &cfg)
-}
-
-/// 刷新 updated 时间戳（由更新流程调用）
-pub fn set_updated(app: &AppHandle) {
-    let mut cfg = load(app);
-    cfg.updated = now_secs();
-    let _ = store(app, &cfg);
 }

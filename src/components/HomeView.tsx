@@ -16,6 +16,8 @@ import logoAzur from "../assets/logo-azur-promilia.svg";
 import { CHANNEL_LABELS } from "../constants";
 
 import type {
+  ApmiProgress,
+  ApmiStatus,
   BusyAction,
   LoaderUpdateInfo,
   PatchProgress,
@@ -40,6 +42,11 @@ interface HomeViewProps {
   busy: BusyAction;
   version: string | null;
   loaderUpdate: LoaderUpdateInfo | null;
+  /** APMI 运行时状态（安装包不再随附，需在软件内下载） */
+  apmi: ApmiStatus | null;
+  apmiProgress: ApmiProgress | null;
+  /** 下载并安装 APMI 运行时 */
+  onInstallApmi: () => Promise<void>;
   /** 官方启动器协议的版本 / 下载状态 */
   patcherCheck: PatcherCheck | null;
   patcherRun: PatcherRun;
@@ -103,6 +110,22 @@ function fmtEta(remaining: number, speed: number): string {
   return `${secs} 秒`;
 }
 
+/** APMI 下载阶段 → 界面文案 */
+function apmiStageText(progress: ApmiProgress | null): string {
+  switch (progress?.stage) {
+    case "manifest":
+      return "获取 APMI 清单…";
+    case "verify":
+      return "校验安装包…";
+    case "extract":
+      return "解压安装…";
+    case "done":
+      return "安装完成";
+    default:
+      return "下载 APMI 运行时";
+  }
+}
+
 /**
  * 主页：与其它页面共用同一框架（侧栏 + 内容区），
  * 内容区直接透出壁纸，文字在左上、按钮在右下。
@@ -118,6 +141,9 @@ export function HomeView({
   busy,
   version,
   loaderUpdate,
+  apmi,
+  apmiProgress,
+  onInstallApmi,
   patcherCheck,
   patcherRun,
   patcherProgress,
@@ -135,9 +161,12 @@ export function HomeView({
   onOpenGameDir,
 }: HomeViewProps) {
   const locked = busy !== null;
+  // 运行时（APMI）未就绪：先引导下载，其余操作等它装好
+  const apmiMissing = apmi !== null && !apmi.installed;
   // 已安装且无加载器更新时隐藏；有更新时显示「更新」
-  const showInstall = !status.installed || loaderUpdate?.hasUpdate === true;
-  const installLabel = status.installed ? "更新加载器" : "准备加载器";
+  const showInstall =
+    !apmiMissing && (!status.installed || loaderUpdate?.hasUpdate === true);
+  const installLabel = status.installed ? "更新运行环境" : "准备运行环境";
 
   // 游戏本体下载状态机（官方启动器协议；TapTap 等渠道由对应客户端更新，不在此列）
   const downloading = patcherRun !== "idle";
@@ -147,15 +176,17 @@ export function HomeView({
   const patcherLocked = downloading || locked;
 
   // 运行状态（常驻显示）
-  const runtime = !status.installed
-    ? { text: "尚未准备加载器", color: "warning" }
-    : status.modLoaded
-      ? { text: "Mods 已在游戏内生效", color: "success" }
-      : status.injected
-        ? { text: "加载器已注入，等待游戏加载", color: "processing" }
-        : status.legacyResident
-          ? { text: "检测到旧版常驻加载器", color: "warning" }
-          : { text: "环境已就绪", color: "success" };
+  const runtime = apmiMissing
+    ? { text: "尚未下载 APMI 运行时", color: "warning" }
+    : !status.installed
+      ? { text: "尚未准备运行环境", color: "warning" }
+      : status.modLoaded
+        ? { text: "Mods 已在游戏内生效", color: "success" }
+        : status.injected
+          ? { text: "加载器已注入，等待游戏加载", color: "processing" }
+          : status.legacyResident
+            ? { text: "检测到旧版常驻加载器", color: "warning" }
+            : { text: "环境已就绪", color: "success" };
 
   // 操作提示：菜单动作的进行中 / 结果反馈，短暂显示后回到运行状态
   const [hint, setHint] = useState<{ text: string; color: string } | null>(null);
@@ -173,9 +204,13 @@ export function HomeView({
       return;
     }
     if (loaderUpdate.hasUpdate) {
-      flash(`发现 3DMigoto 新版本 ${loaderUpdate.latest}，可点「更新加载器」升级`, "warning", 6000);
+      flash(
+        `发现 APMI 运行时新版本 ${loaderUpdate.latest}，可在设置中更新`,
+        "warning",
+        6000,
+      );
     } else {
-      flash(`3DMigoto 已是最新版本 ${loaderUpdate.current}`);
+      flash(`APMI 运行时已是最新版本 ${loaderUpdate.current}`);
     }
   }, [loaderUpdate, flash]);
 
@@ -286,7 +321,23 @@ export function HomeView({
 
       <section className="home-actions" aria-label="游戏启动操作">
         <div className="home-action-row">
-          {downloading && progress ? (
+          {busy === "apmi" ? (
+            <div className="home-dl">
+              <div className="home-dl-head">
+                <strong>{apmiStageText(apmiProgress)}</strong>
+                <span className="home-dl-meta">{Math.round(apmiProgress?.percent ?? 0)}%</span>
+              </div>
+              <div
+                className="home-dl-bar"
+                role="progressbar"
+                aria-valuenow={Math.round(apmiProgress?.percent ?? 0)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <span style={{ width: `${Math.round(apmiProgress?.percent ?? 0)}%` }} />
+              </div>
+            </div>
+          ) : downloading && progress ? (
             <div className="home-dl">
               <div className="home-dl-head">
                 <strong>
@@ -334,6 +385,18 @@ export function HomeView({
                   {gameMissing ? "获取游戏" : "更新游戏"}
                 </Button>
               )}
+              {apmiMissing && !gameMissing && (
+                <Button
+                  type="primary"
+                  size="large"
+                  className="home-launch"
+                  icon={<CloudDownloadOutlined aria-hidden="true" />}
+                  onClick={() => void onInstallApmi()}
+                  disabled={locked}
+                >
+                  下载 APMI 运行时
+                </Button>
+              )}
               {showInstall && !gameMissing && (
                 <Button
                   size="large"
@@ -353,7 +416,8 @@ export function HomeView({
                   icon={<PlayCircleOutlined aria-hidden="true" />}
                   onClick={onLaunch}
                   loading={busy === "launch"}
-                  disabled={patcherLocked}
+                  disabled={patcherLocked || apmiMissing}
+                  title={apmiMissing ? "请先下载 APMI 运行时" : undefined}
                 >
                   启动游戏
                 </Button>
@@ -415,7 +479,7 @@ export function HomeView({
       <div className="home-version">
         <span>APManager {version ?? "—"}</span>
         <span className="sep" aria-hidden="true" />
-        <span>3DMigoto {status.loaderVersion || "—"}</span>
+        <span>APMI {apmi?.version || status.loaderVersion || (apmiMissing ? "未安装" : "—")}</span>
       </div>
     </div>
   );

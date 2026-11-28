@@ -278,6 +278,9 @@ function MainWindow() {
                   busy={launcher.busy}
                   version={launcher.info?.version ?? null}
                   loaderUpdate={launcher.loaderUpdate}
+                  apmi={launcher.apmi}
+                  apmiProgress={launcher.apmiProgress}
+                  onInstallApmi={launcher.installApmi}
                   patcherCheck={launcher.patcherCheck}
                   patcherRun={launcher.patcherRun}
                   patcherProgress={launcher.patcherProgress}
@@ -357,6 +360,8 @@ function MainWindow() {
                   channels={launcher.channels}
                   injectMode={launcher.injectMode}
                   loaderUpdate={launcher.loaderUpdate}
+                  apmi={launcher.apmi}
+                  onInstallApmi={launcher.installApmi}
                   wallpaper={launcher.wallpaper}
                   busy={launcher.busy}
                   version={launcher.info?.version ?? null}

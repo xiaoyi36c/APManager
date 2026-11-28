@@ -72,18 +72,14 @@ pub fn install(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, String>
         return Err("游戏正在运行，请先退出游戏再准备".to_string());
     }
 
+    // 1) APMI 运行时由下载模块安装到工作目录；未就绪时引导用户先在首页下载
+    crate::apmi::ensure_ready(app)?;
     log.push(format!(
-        "加载器版本: 3DMigoto {}",
+        "APMI 运行时版本: {}",
         crate::loader::installed_version(app)
     ));
 
-    // 1) 准备 APManager 侧工作目录（d3d11.dll / d3dx.ini / d3dcompiler）
-    for line in paths::ensure_loader_files(app)? {
-        log.push(line);
-    }
-
     let d3m = paths::d3m_dir();
-    let resources = paths::resources_dir(app);
 
     // 2) 工作目录骨架（APMI 从 d3dx.ini 同级目录找 Mods / ShaderFixes）
     for sub in ["Mods", "ShaderFixes"] {
@@ -110,10 +106,12 @@ pub fn install(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, String>
             Err(_) => log.push("d3d11_log.txt 被占用（游戏未退出？），跳过清理".to_string()),
         }
     }
-    let readme = resources.join("Loader").join("Mods").join("README.txt");
-    let readme_dst = d3m.join("Mods").join("README.txt");
-    if readme.is_file() && !readme_dst.is_file() {
-        let _ = fs::copy(&readme, &readme_dst);
+    let readme = d3m.join("Mods").join("README.txt");
+    if !readme.is_file() {
+        let _ = fs::write(
+            &readme,
+            "把模型 Mod 放进本目录（每个角色一个子文件夹），APManager 会自动识别。\r\n",
+        );
     }
 
     // 3) 迁移游戏目录里已有的 Mods / ShaderFixes（复制，不删原文件）

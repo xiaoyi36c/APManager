@@ -40,6 +40,7 @@ npm install            # 安装前端依赖
 npm run tauri dev      # 开发模式（热重载）
 npm run tauri build    # 构建安装包（NSIS，输出在 src-tauri\target\release\bundle\）
 npm run icons          # 重新生成应用图标（scripts/generate-icons.mjs）
+npm run pack:apmi      # 打包 APMI 运行时 → dist-apmi\（zip + apmi.json，上传 GitHub Release）
 npm run typecheck      # TypeScript 类型检查
 ```
 
@@ -50,19 +51,20 @@ APManager\
 ├── src\                      React 前端（UI 与交互）
 ├── src-tauri\                Tauri 2 后端（Rust：检测/安装/卸载/启动/Mods）
 │   ├── src\                  commands / game / install / mods / config / paths
-│   ├── tauri.conf.json       窗口与打包配置（Resources 随包分发）
+│   ├── tauri.conf.json       窗口与打包配置（安装包不含运行时）
 │   └── icons\                应用图标（npm run icons 生成）
 ├── Resources\
-│   └── Loader\               APMI 运行时（d3d11 + d3dcompiler_47）+ d3dx.ini + Core\APMI 框架 + Mods\ 说明
-└── scripts\                  图标生成等辅助脚本
+│   └── Loader\               APMI 运行时源文件（npm run pack:apmi 打包上传 Release，不随安装包分发）
+└── scripts\                  图标生成、运行时打包等辅助脚本
 ```
 
 ## 使用方法（打包后的 exe）
 
 1. 点击 **[自动检测]** 定位游戏（也支持注册表 / 全盘常见路径扫描 / 手动浏览）
-2. 点击 **[安装 / 更新]** —— 在工作目录准备 `Mods\` / `ShaderFixes\`、刷新加载器文件、写入清单。
+2. 首次使用先点首页 **[下载 APMI 运行时]**（约 3.5 MB，从 GitHub Release 获取）
+3. 点击 **[准备运行环境]** —— 在工作目录准备 `Mods\` / `ShaderFixes\`、刷新运行时文件、写入清单。
    游戏目录**不会**出现任何文件
-3. 点 **[启动游戏]**：启动游戏 → 把 3DMigoto 注入游戏进程，**游戏目录始终保持原版**；
+4. 点 **[启动游戏]**：启动游戏 → 把 3DMigoto 注入游戏进程，**游戏目录始终保持原版**；
    双击游戏启动则不会加载 3DMigoto
    —— 默认的「直接启动」直接拉起 `AzurPromilia.exe`（未发现强制启动器参数），
    未成功时自动回退到 TapTap 平台

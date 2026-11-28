@@ -7,6 +7,8 @@ import { toErrorMessage } from "../lib/format";
 import { appendLogLines, clearLogStore } from "../lib/logStore";
 import { isTauri, PREVIEW_NOTICE } from "../lib/tauri-env";
 import type {
+  ApmiProgress,
+  ApmiStatus,
   AppInfo,
   BusyAction,
   DebugOption,
@@ -81,6 +83,9 @@ export function useLauncher() {
   const [autoUpdate, setAutoUpdateState] = useState(false);
   const [developer, setDeveloperState] = useState(false);
   const [loaderUpdate, setLoaderUpdate] = useState<LoaderUpdateInfo | null>(null);
+  // APMI 运行时（安装包不再随附，需在软件内下载）
+  const [apmi, setApmi] = useState<ApmiStatus | null>(null);
+  const [apmiProgress, setApmiProgress] = useState<ApmiProgress | null>(null);
   const [launchMode, setLaunchModeState] = useState<LaunchMode>("direct");
   const [launchTimeout, setLaunchTimeoutState] = useState(30);
   const [channel, setChannelState] = useState("taptap");
@@ -350,8 +355,17 @@ export function useLauncher() {
         return;
       }
 
-      const [appInfo, current, wallpaperPath, ui, launch, inject, channel, channels] =
-        await Promise.all([
+      const [
+        appInfo,
+        current,
+        wallpaperPath,
+        ui,
+        launch,
+        inject,
+        channel,
+        channels,
+        apmiState,
+      ] = await Promise.all([
         api.appInfo().catch((error: unknown) => {
           push(toErrorMessage(error), "error");
           return null;
@@ -366,6 +380,7 @@ export function useLauncher() {
         api.getInjectMode().catch(() => null),
         api.getChannel().catch(() => "taptap"),
         api.listChannels().catch(() => []),
+        api.apmiStatus().catch(() => null),
       ]);
 
       if (launch) {
@@ -384,7 +399,7 @@ export function useLauncher() {
       refreshTitlebarTone();
       if (ui) {
         loadUiSettings(ui);
-        // 自动更新开启时后台检查并静默更新 3DMigoto
+        // 自动更新开启时后台检查并静默更新 APMI 运行时
         if (ui.autoUpdate) {
           autoUpdateFlow();
         }
@@ -393,8 +408,12 @@ export function useLauncher() {
       if (appInfo) {
         setInfo(appInfo);
         push(`APManager v${appInfo.version} 已启动`, "ok");
-        if (!appInfo.resourcesOk) {
-          push("未找到随包的 Resources\\Loader，安装功能不可用", "warn");
+      }
+
+      if (apmiState) {
+        setApmi(apmiState);
+        if (!apmiState.installed) {
+          push("APMI 运行时尚未安装，点击首页「下载 APMI 运行时」即可", "warn");
         }
       }
 
@@ -521,6 +540,10 @@ export function useLauncher() {
         push("请先选择游戏目录", "warn");
         return;
       }
+      if (apmi && !apmi.installed) {
+        push("请先在首页点击「下载 APMI 运行时」", "warn");
+        return;
+      }
       try {
         const lines = await api.install(gameRoot);
         pushMany(lines, "ok");
@@ -531,7 +554,7 @@ export function useLauncher() {
         push(`安装失败: ${toErrorMessage(error)}`, "error");
       }
     });
-  }, [run, push, pushMany, refreshStatus, loadMods, refreshDebug]);
+  }, [run, push, pushMany, refreshStatus, loadMods, refreshDebug, apmi]);
 
   const uninstall = useCallback(() => {
     return run("uninstall", async () => {
@@ -634,6 +657,30 @@ export function useLauncher() {
       unlisten?.();
     };
   }, [launchGame]);
+
+  // APMI 运行时下载进度（后端流式上报，安装完成前一直有效）
+  useEffect(() => {
+    if (!isTauri) {
+      return;
+    }
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<ApmiProgress>("apmi-progress", (event) => {
+      setApmiProgress(event.payload);
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // 游戏下载引擎事件：进度、完成、出错
   useEffect(() => {
@@ -929,7 +976,7 @@ export function useLauncher() {
         autoUpdate: enabled,
         developer: developerRef.current,
       });
-      push(enabled ? "已开启 3DMigoto 自动更新" : "已关闭 3DMigoto 自动更新");
+      push(enabled ? "已开启 APMI 运行时自动更新" : "已关闭 APMI 运行时自动更新");
     },
     [applyUiSettings, push],
   );
@@ -947,16 +994,39 @@ export function useLauncher() {
     [applyUiSettings, push],
   );
 
-  /** 检查 3DMigoto 更新（手动） */
+  /** 下载并安装 APMI 运行时（安装包不再随附，首次使用必须先下载） */
+  const installApmi = useCallback(() => {
+    return run("apmi", async () => {
+      setApmiProgress({ stage: "manifest", downloaded: 0, total: 0, percent: 0 });
+      try {
+        const lines = await api.apmiInstall();
+        pushMany(lines, "ok");
+        const next = await api.apmiStatus().catch(() => null);
+        if (next) {
+          setApmi(next);
+        }
+        await refreshStatus();
+      } catch (error) {
+        push(`下载 APMI 运行时失败: ${toErrorMessage(error)}`, "error");
+      } finally {
+        setApmiProgress(null);
+      }
+    });
+  }, [run, push, pushMany, refreshStatus]);
+
+  /** 检查 APMI 运行时更新（手动） */
   const checkLoaderUpdate = useCallback(() => {
     return run("update", async () => {
       try {
         const info = await api.checkLoaderUpdate();
         setLoaderUpdate(info);
         if (info.hasUpdate) {
-          push(`发现 3DMigoto 新版本: ${info.latest}（当前 ${info.current}），可在设置中更新`, "warn");
+          push(
+            `发现 APMI 运行时新版本: ${info.latest}（当前 ${info.current || "未安装"}），可在设置中更新`,
+            "warn",
+          );
         } else {
-          push(`3DMigoto 已是最新版本 ${info.current}`, "ok");
+          push(`APMI 运行时已是最新版本 ${info.current}`, "ok");
         }
       } catch (error) {
         push(`检查更新失败: ${toErrorMessage(error)}`, "error");
@@ -964,7 +1034,7 @@ export function useLauncher() {
     });
   }, [run, push]);
 
-  /** 执行 3DMigoto 在线更新 */
+  /** 执行 APMI 运行时在线更新 */
   const performLoaderUpdate = useCallback(() => {
     return run("update", async () => {
       try {
@@ -975,7 +1045,7 @@ export function useLauncher() {
           setLoaderUpdate(info);
         }
       } catch (error) {
-        push(`更新 3DMigoto 失败: ${toErrorMessage(error)}`, "error");
+        push(`更新 APMI 运行时失败: ${toErrorMessage(error)}`, "error");
       }
     });
   }, [run, push, pushMany]);
@@ -989,7 +1059,7 @@ export function useLauncher() {
         if (!info.hasUpdate) {
           return;
         }
-        push(`发现 3DMigoto 新版本 ${info.latest}，正在自动更新…`, "warn");
+        push(`发现 APMI 运行时新版本 ${info.latest}，正在自动更新…`, "warn");
         const lines = await api.updateLoader();
         pushMany(lines, "ok");
         const refreshed = await api.checkLoaderUpdate().catch(() => null);
@@ -1055,6 +1125,9 @@ export function useLauncher() {
     setAutoUpdate,
     setDeveloper,
     loaderUpdate,
+    apmi,
+    apmiProgress,
+    installApmi,
     checkLoaderUpdate,
     performLoaderUpdate,
     debug,

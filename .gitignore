@@ -1,6 +1,7 @@
 # ---- 依赖与产物 ----
 node_modules/
 dist/
+dist-apmi/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/bin/

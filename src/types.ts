@@ -1,7 +1,8 @@
 export interface AppInfo {
   version: string;
   gameExe: string;
-  resourcesOk: boolean;
+  /** APMI 运行时是否已就绪（不再随安装包分发，需在软件内下载） */
+  apmiReady: boolean;
 }
 
 export interface Status {
@@ -108,6 +109,7 @@ export type BusyAction =
   | "wallpaper"
   | "debug"
   | "update"
+  | "apmi"
   | "note"
   | "shortcut"
   | "download"
@@ -185,11 +187,32 @@ export interface UiSettings {
   developer: boolean;
 }
 
-/** 3DMigoto 更新检测结果 */
+/** APMI 运行时更新检测结果 */
 export interface LoaderUpdateInfo {
   current: string;
   latest: string | null;
   hasUpdate: boolean;
   assetName: string | null;
   assetUrl: string | null;
+}
+
+/** APMI 运行时安装状态（apmi_status） */
+export interface ApmiStatus {
+  installed: boolean;
+  /** 已安装版本；未安装或旧数据迁移时为 null */
+  version: string | null;
+  installedAt: number | null;
+  /** 缺失的必需文件（为空表示齐全） */
+  missing: string[];
+  /** 运行时目录 */
+  dir: string;
+}
+
+/** APMI 下载进度（apmi-progress 事件） */
+export interface ApmiProgress {
+  /** manifest → download → verify → extract → done */
+  stage: "manifest" | "download" | "verify" | "extract" | "done";
+  downloaded: number;
+  total: number;
+  percent: number;
 }

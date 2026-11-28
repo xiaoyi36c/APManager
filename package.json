@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/generate-icons.mjs",
+    "pack:apmi": "node scripts/pack-apmi.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

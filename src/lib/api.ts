@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import type {
+  ApmiStatus,
   AppInfo,
   DebugOption,
   DebugState,
@@ -119,6 +120,10 @@ export const api = {
   checkLoaderUpdate: () =>
     guard(() => invoke<LoaderUpdateInfo>("check_loader_update")),
   updateLoader: () => guard(() => invoke<string[]>("update_loader")),
+  /** APMI 运行时安装状态 */
+  apmiStatus: () => guard(() => invoke<ApmiStatus>("apmi_status")),
+  /** 下载并安装最新 APMI 运行时（进度走 apmi-progress 事件） */
+  apmiInstall: () => guard(() => invoke<string[]>("apmi_install")),
   /** 壁纸标题栏区域是否为浅色（浅色 → 深色图标） */
   wallpaperTitlebarLight: () =>
     guard(() => invoke<boolean>("wallpaper_titlebar_light")),

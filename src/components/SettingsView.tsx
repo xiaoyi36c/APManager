@@ -12,6 +12,7 @@ import {
 import { CloudDownloadOutlined, PictureOutlined } from "@ant-design/icons";
 
 import type {
+  ApmiStatus,
   BusyAction,
   InjectMode,
   LaunchMode,
@@ -31,6 +32,7 @@ interface SettingsViewProps {
   channels: { id: string; name: string }[];
   injectMode: InjectMode;
   loaderUpdate: LoaderUpdateInfo | null;
+  apmi: ApmiStatus | null;
   wallpaper: string | null;
   busy: BusyAction;
   version: string | null;
@@ -43,6 +45,7 @@ interface SettingsViewProps {
   onInjectModeChange: (mode: InjectMode) => void;
   onCheckUpdate: () => void;
   onUpdateLoader: () => void;
+  onInstallApmi: () => void;
   onPickWallpaper: () => void;
   onClearWallpaper: () => void;
   children: ReactNode;
@@ -157,6 +160,7 @@ export function SettingsView({
   channels,
   injectMode,
   loaderUpdate,
+  apmi,
   wallpaper,
   busy,
   version,
@@ -169,6 +173,7 @@ export function SettingsView({
   onInjectModeChange,
   onCheckUpdate,
   onUpdateLoader,
+  onInstallApmi,
   onPickWallpaper,
   onClearWallpaper,
   children,
@@ -236,41 +241,68 @@ export function SettingsView({
         </div>
       </Card>
 
-      <Card id="settings-update" title="加载器更新" className="set-card">
+      <Card id="settings-update" title="APMI 运行时" className="set-card">
         <div className="set-stack">
           <SettingToggle
-            title="3DMigoto 自动更新"
+            title="运行时自动更新"
             desc="启动时后台检查最新版本，发现新版自动下载"
             checked={autoUpdate}
             onChange={onAutoUpdateChange}
-            label="3DMigoto 自动更新"
+            label="APMI 运行时自动更新"
           />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {apmi
+              ? apmi.installed
+                ? `当前版本 ${apmi.version ?? "未知"} · ${apmi.dir}`
+                : "尚未安装：安装包不再内置运行时，点「下载 APMI 运行时」获取"
+              : "正在读取运行时状态…"}
+          </Typography.Text>
           <div className="set-actions">
+            {apmi && !apmi.installed && (
+              <Button
+                type="primary"
+                icon={<CloudDownloadOutlined aria-hidden="true" />}
+                onClick={onInstallApmi}
+                loading={busy === "apmi"}
+                disabled={busy !== null}
+              >
+                下载 APMI 运行时
+              </Button>
+            )}
             <Button
               icon={<CloudDownloadOutlined aria-hidden="true" />}
               onClick={onCheckUpdate}
               loading={busy === "update"}
+              disabled={busy === "apmi"}
             >
               检查更新
             </Button>
-            {loaderUpdate?.hasUpdate && (
+            {loaderUpdate?.hasUpdate && apmi?.installed && (
               <Button
                 type="primary"
                 onClick={onUpdateLoader}
                 loading={busy === "update"}
+                disabled={busy === "apmi"}
               >
                 更新到 {loaderUpdate.latest}
               </Button>
             )}
           </div>
-          {loaderUpdate?.hasUpdate ? (
+          {apmi && !apmi.installed ? (
+            <Alert
+              type="info"
+              showIcon
+              message="需要下载 APMI 运行时"
+              description="运行时约 8 MB，下载完成后才能准备运行环境或启动游戏。"
+            />
+          ) : loaderUpdate?.hasUpdate ? (
             <Alert
               type="warning"
               showIcon
-              message={`发现新版本 ${loaderUpdate.latest}（当前 ${loaderUpdate.current}）`}
+              message={`发现新版本 ${loaderUpdate.latest}（当前 ${loaderUpdate.current || "未安装"}）`}
               description={
                 loaderUpdate.assetName ??
-                "更新后会替换本地加载器缓存，点一次「安装 / 更新」即可生效。"
+                "更新后会替换本地运行时文件，点一次「准备运行环境」即可生效。"
               }
             />
           ) : (

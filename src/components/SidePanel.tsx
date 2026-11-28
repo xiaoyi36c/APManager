@@ -34,7 +34,7 @@ const DEBUG_SECTIONS: PanelSection[] = [
 const SETTINGS_SECTIONS: PanelSection[] = [
   { id: "settings-game", label: "游戏目录" },
   { id: "settings-launch", label: "启动" },
-  { id: "settings-update", label: "加载器更新" },
+  { id: "settings-update", label: "APMI 运行时" },
   { id: "settings-theme", label: "主题" },
   { id: "settings-display", label: "显示" },
   { id: "settings-about", label: "关于" },

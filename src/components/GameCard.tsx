@@ -74,7 +74,7 @@ export const GameCard = memo(function GameCard({
       ? {
           type: "success" as const,
           text: !status.installed
-            ? `已找到 ${gameExe}，尚未准备加载器`
+            ? `已找到 ${gameExe}，尚未准备运行环境`
             : status.modLoaded
               ? "3DMigoto 已注入游戏进程，Mod 生效中"
               : status.injected
@@ -99,7 +99,7 @@ export const GameCard = memo(function GameCard({
       extra={
         <Space size={8}>
           {loaderUpdate?.hasUpdate && (
-            <Tag color="processing">3DMigoto 可更新 {loaderUpdate.latest}</Tag>
+            <Tag color="processing">APMI 运行时可更新 {loaderUpdate.latest}</Tag>
           )}
           {status.gameRunning && <Tag color="warning">游戏运行中</Tag>}
           {status.injected && (
@@ -187,11 +187,11 @@ export const GameCard = memo(function GameCard({
               pathValid === false
                 ? `目录下未找到 ${gameExe}`
                 : status.installed
-                  ? "刷新加载器缓存并迁移 Mods / ShaderFixes"
+                  ? "刷新运行时文件并迁移 Mods / ShaderFixes"
                   : "准备工作目录，也可直接点「启动游戏」自动完成"
             }
           >
-            {status.installed ? "重新准备" : "准备加载器"}
+            {status.installed ? "重新准备" : "准备运行环境"}
           </Button>
           <Button
             type="primary"
@@ -202,8 +202,8 @@ export const GameCard = memo(function GameCard({
             disabled={locked}
             title={
               status.installed
-                ? "把 3DMigoto 注入游戏进程并启动，游戏目录不落文件"
-                : "首次启动会自动准备加载器，然后注入 3DMigoto"
+                ? "把 APMI 运行时注入游戏进程并启动，游戏目录不落文件"
+                : "首次启动会自动准备运行环境，然后注入 APMI 运行时"
             }
           >
             启动游戏

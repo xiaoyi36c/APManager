@@ -1,3 +1,4 @@
+mod apmi;
 mod commands;
 mod config;
 mod debug;
@@ -57,6 +58,8 @@ pub fn run() {
             commands::send_game_key,
             commands::check_loader_update,
             commands::update_loader,
+            commands::apmi_status,
+            commands::apmi_install,
             commands::toggle_overlay,
             commands::read_loader_log,
             commands::list_dumps,
@@ -89,10 +92,14 @@ pub fn run() {
         ])
         .manage(patcher::PatcherState::default())
         .setup(|app| {
-            // 初始化 3Dm 工作目录（%APPDATA%\APManager\Loader）：
+            // 初始化 3Dm 工作目录（安装版为 <安装目录>\data\Loader，回退 %APPDATA%\APManager\Loader）：
             // 必须在任何命令使用 paths::d3m_dir() 之前完成，否则会退化成相对路径
             let loader_dir = paths::init_d3m_dir(app.handle());
             eprintln!("[apmanager] 工作目录: {}", loader_dir.display());
+            // 迁移旧版随包资源留在工作目录里的遗留文件
+            for line in paths::cleanup_legacy_loader(&loader_dir) {
+                eprintln!("[apmanager] {}", line);
+            }
 
             // 残留自愈：旧版把加载器拷进游戏目录，升级后启动时顺手清掉
             let cfg = config::load(app.handle());
