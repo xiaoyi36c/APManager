@@ -46,6 +46,8 @@ interface SidePanelProps {
   /** 角色页侧栏选中的目录（点二级条目选中，不走搜索框） */
   selectedFolder: string | null;
   mods: ModItem[];
+  /** Mods 下的一级目录（含空目录），用户新建的目录也要显示 */
+  folders: string[];
   dumps: DumpFile[];
   dumpFilter: DumpFilter;
   logFilter: LogFilter;
@@ -76,6 +78,7 @@ export const SidePanel = memo(function SidePanel({
   query,
   selectedFolder,
   mods,
+  folders,
   dumps,
   dumpFilter,
   logFilter,
@@ -109,9 +112,11 @@ export const SidePanel = memo(function SidePanel({
       label: folderLabel(id),
       mods: byId.get(id)?.mods ?? [],
     });
+    // 默认角色目录 + 磁盘上实际存在的目录（用户在 Mods 里新建的空目录也要出现）
+    const listed = [...defaults, ...folders.filter((id) => !defaults.includes(id))];
     const entries: ModGroup[] = [
-      ...defaults.map(entryOf),
-      ...found.filter((group) => !defaults.includes(group.id)).map((group) => entryOf(group.id)),
+      ...listed.map(entryOf),
+      ...found.filter((group) => !listed.includes(group.id)).map((group) => entryOf(group.id)),
     ];
 
     // 按前置分类归桶：无前缀但能识别为角色的旧目录归入「角色」，其余进「其它」
@@ -134,7 +139,7 @@ export const SidePanel = memo(function SidePanel({
       groups.push({ id: "其它", entries: buckets.get("其它") ?? [] });
     }
     return groups;
-  }, [mods]);
+  }, [mods, folders]);
 
   // 搜索时：目录名或目录内任一模型命中的条目才显示，分类自动展开
   const matchEntry = (entry: ModGroup): boolean =>

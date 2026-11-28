@@ -566,6 +566,12 @@ pub fn list_mods(game_root: String) -> CmdResult<Vec<mods::ModInfo>> {
     mods::list_mods(Path::new(&game_root))
 }
 
+/// Mods 下的一级目录（含空目录），侧栏据此显示用户手动新建的目录
+#[tauri::command]
+pub fn list_mod_folders(game_root: String) -> Vec<String> {
+    mods::list_folders(Path::new(&game_root))
+}
+
 /// 在桌面创建「APManager 快速启动」快捷方式（双击即自动执行启动注入）
 #[tauri::command]
 pub fn create_desktop_shortcut() -> CmdResult<String> {

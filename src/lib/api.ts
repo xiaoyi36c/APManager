@@ -89,6 +89,9 @@ export const api = {
   openShaderFixesDir: (gameRoot: string) =>
     guard(() => invoke<void>("open_shaderfixes_dir", { gameRoot })),
   listMods: (gameRoot: string) => guard(() => invoke<ModItem[]>("list_mods", { gameRoot })),
+  /** Mods 下的一级目录（含空目录），侧栏显示用户新建的目录 */
+  listModFolders: (gameRoot: string) =>
+    guard(() => invoke<string[]>("list_mod_folders", { gameRoot })),
   /** 在桌面创建「APManager 快速启动」快捷方式（双击即自动启动注入） */
   createDesktopShortcut: () => guard(() => invoke<string>("create_desktop_shortcut")),
   toggleMod: (gameRoot: string, name: string) =>

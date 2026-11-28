@@ -237,6 +237,7 @@ function MainWindow() {
                 query={query}
                 selectedFolder={selectedFolder}
                 mods={launcher.mods}
+                folders={launcher.folders}
                 dumps={launcher.dumps}
                 dumpFilter={dumpFilter}
                 logFilter={logFilter}

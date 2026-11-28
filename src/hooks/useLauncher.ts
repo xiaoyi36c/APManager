@@ -75,6 +75,8 @@ export function useLauncher() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [status, setStatus] = useState<Status>(EMPTY_STATUS);
   const [mods, setMods] = useState<ModItem[]>([]);
+  // Mods 下的一级目录（含空目录）：用户新建的目录也要在侧栏出现
+  const [modFolders, setModFolders] = useState<string[]>([]);
   const [path, setPath] = useState("");
   const [pathValid, setPathValid] = useState<boolean | null>(null);
   const [wallpaper, setWallpaper] = useState<string | null>(null);
@@ -175,12 +177,19 @@ export function useLauncher() {
   const loadMods = useCallback(async (gameRoot: string) => {
     if (!gameRoot) {
       setMods([]);
+      setModFolders([]);
       return;
     }
     try {
-      setMods(await api.listMods(gameRoot));
+      const [list, folders] = await Promise.all([
+        api.listMods(gameRoot),
+        api.listModFolders(gameRoot).catch(() => [] as string[]),
+      ]);
+      setMods(list);
+      setModFolders(folders);
     } catch {
       setMods([]);
+      setModFolders([]);
     }
   }, []);
 
@@ -1076,6 +1085,7 @@ export function useLauncher() {
     info,
     status,
     mods,
+    folders: modFolders,
     path,
     pathValid,
     busy,

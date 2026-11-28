@@ -161,7 +161,9 @@ pub fn install(app: &AppHandle) -> Result<Vec<String>, String> {
     let current = status(app);
     if current.installed && current.version.as_deref() == Some(manifest.version.as_str()) {
         emit_progress(app, "done", 0, 0);
-        return Ok(vec![format!("APMI 运行时已是最新版本 {}", manifest.version)]);
+        let mut log = vec![format!("APMI 运行时已是最新版本 {}", manifest.version)];
+        log.extend(ensure_workspace());
+        return Ok(log);
     }
 
     if let Some(min) = manifest.min_app_version.as_deref() {
@@ -203,8 +205,35 @@ pub fn install(app: &AppHandle) -> Result<Vec<String>, String> {
     let _ = fs::remove_dir_all(work.join("staging"));
 
     emit_progress(app, "done", 0, 0);
+    log.extend(ensure_workspace());
     log.push(format!("APMI 运行时 {} 已安装到 {}", manifest.version, paths::d3m_dir().display()));
     Ok(log)
+}
+
+/// 运行时就绪后铺好工作目录骨架：`Mods` / `ShaderFixes` 与默认角色目录，
+/// 保证侧栏列出的 `角色_<名字>` 在磁盘上真实存在（下载完即可用，无需再点准备）
+///
+/// 启动时也会调用一次，用于修复旧版本「侧栏有角色、磁盘上没有目录」的状态。
+pub(crate) fn ensure_workspace() -> Vec<String> {
+    let mut log: Vec<String> = Vec::new();
+    let loader = paths::d3m_dir();
+    for sub in ["Mods", "ShaderFixes"] {
+        let _ = fs::create_dir_all(loader.join(sub));
+    }
+
+    let mods_root = loader.join("Mods");
+    let created = crate::mods::ensure_character_dirs(&mods_root);
+    if created > 0 {
+        log.push(format!(
+            "已创建 {} 个默认角色目录（Mods\\角色_<角色名>\\）",
+            created
+        ));
+    }
+    let removed = crate::mods::cleanup_legacy_character_dirs(&mods_root);
+    if removed > 0 {
+        log.push(format!("已清理 {} 个旧版空角色目录", removed));
+    }
+    log
 }
 
 /// 解压 + 校验 + 覆盖写入（不联网，便于测试）

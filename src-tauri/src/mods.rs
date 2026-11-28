@@ -135,6 +135,22 @@ fn collect_mods(dir: &Path, root: &Path, out: &mut Vec<ModInfo>) -> Result<(), S
     Ok(())
 }
 
+/// 列出 Mods 下的一级目录名（含空目录）：
+/// 用户手动新建的目录即使还没有 mod，也要能在侧栏显示
+pub fn list_folders(game_root: &Path) -> Vec<String> {
+    let root = work_dir(game_root).join("Mods");
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            if entry.path().is_dir() {
+                names.push(entry.file_name().to_string_lossy().to_string());
+            }
+        }
+    }
+    names.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    names
+}
+
 /// 切换单个 mod 的启用状态（重命名加/去 DISABLED_ 前缀）
 pub fn toggle_mod(game_root: &Path, name: &str) -> Result<Vec<ModInfo>, String> {
     let relative = name.replace('/', "\\");

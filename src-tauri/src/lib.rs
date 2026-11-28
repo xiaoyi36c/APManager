@@ -80,6 +80,7 @@ pub fn run() {
             commands::open_mods_dir,
             commands::open_shaderfixes_dir,
             commands::list_mods,
+            commands::list_mod_folders,
             commands::toggle_mod,
             commands::create_desktop_shortcut,
             commands::patcher_check,
@@ -98,6 +99,11 @@ pub fn run() {
             eprintln!("[apmanager] 工作目录: {}", loader_dir.display());
             // 迁移旧版随包资源留在工作目录里的遗留文件
             for line in paths::cleanup_legacy_loader(&loader_dir) {
+                eprintln!("[apmanager] {}", line);
+            }
+
+            // 补齐 Mods\角色_<名字>\ 等目录：侧栏列出的角色必须真实存在于磁盘
+            for line in apmi::ensure_workspace() {
                 eprintln!("[apmanager] {}", line);
             }
 
