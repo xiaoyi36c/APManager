@@ -342,7 +342,10 @@ export const SidePanel = memo(function SidePanel({
             );
           })()
         ) : (
-          NAV_GROUPS.map((group) => {
+          // 开发者模式关闭时，某个分组可能一个条目都不剩，整组不再渲染
+          NAV_GROUPS.filter((group) =>
+            navEntries.some((entry) => entry.group === group.id),
+          ).map((group) => {
             const entries = navEntries.filter((entry) => entry.group === group.id);
             const open = closedGroups[group.id] !== true;
             return (

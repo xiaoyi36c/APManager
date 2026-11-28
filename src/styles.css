@@ -54,6 +54,12 @@ select {
   overflow: hidden;
 }
 
+/* 桌面端：无边框窗口直接铺满整个客户区，圆角与投影交给系统窗口（Win11 DWM）。
+   页面根保持不透明，杜绝任何透出窗口底色的白边 */
+html.tauri-root body {
+  background: #111722;
+}
+
 /* 浏览器预览提示条 */
 .preview-banner {
   flex-shrink: 0;

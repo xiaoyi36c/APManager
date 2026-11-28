@@ -45,26 +45,13 @@ pub fn read_manifest(app: &AppHandle) -> Option<Manifest> {
     serde_json::from_str::<Manifest>(&raw).ok()
 }
 
-/// 路径比较用：统一分隔符、去掉结尾分隔符、忽略大小写
-fn same_path(a: &str, b: &Path) -> bool {
-    let norm = |s: &str| {
-        s.replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
-    norm(a) == norm(&b.to_string_lossy())
-}
-
-/// 「已准备」= 存在准备记录且指向当前游戏目录
+/// 「已准备」= APManager 侧工作目录里的加载器文件齐全
 ///
-/// 兜底：早期版本把记录写在 `游戏目录\_APManager\` 且可能写失败，这里以
-/// 「工作目录里的加载器文件是否齐全」作为等价判据，避免界面出现
-/// 「文件都在却一直显示未准备」。
-pub fn is_installed(app: &AppHandle, game_root: &Path) -> bool {
-    match read_manifest(app) {
-        Some(manifest) => same_path(&manifest.game_root, game_root),
-        None => paths::loader_files_ready(),
-    }
+/// 加载器完全装在 APManager 侧（`%APPDATA%\APManager\Loader`），游戏目录不落任何文件，
+/// 因此是否已准备与当前游戏安装目录无关：切渠道 / 换安装不需要重新准备，
+/// 只有文件缺失或版本被清掉时才需要重新准备。
+pub fn is_installed(_app: &AppHandle, _game_root: &Path) -> bool {
+    paths::loader_files_ready()
 }
 
 /// 准备注入式加载（参考 XXMI）

@@ -469,8 +469,10 @@ export function useLauncher() {
       );
       void refreshStatus();
       void loadMods(install.path);
+      // 换安装 = 换渠道，版本判定也要跟着重算（TapTap 与官方走不同更新来源）
+      refreshPatcherCheck();
     },
-    [push, refreshStatus, loadMods],
+    [push, refreshStatus, loadMods, refreshPatcherCheck],
   );
 
   const detect = useCallback(() => {
@@ -741,9 +743,13 @@ export function useLauncher() {
     (id: string) => {
       setChannelState(id);
       channelRef.current = id;
-      api.setChannel(id).catch((error: unknown) => {
-        push(`保存渠道失败: ${toErrorMessage(error)}`, "warn");
-      });
+      api
+        .setChannel(id)
+        // 换渠道后版本来源变化（TapTap 不走本启动器更新），重新判定一次
+        .then(() => refreshPatcherCheck())
+        .catch((error: unknown) => {
+          push(`保存渠道失败: ${toErrorMessage(error)}`, "warn");
+        });
       void (async () => {
         try {
           const found = await api.detectGames();
@@ -777,7 +783,7 @@ export function useLauncher() {
         );
       }
     },
-    [push, applyInstall, launchMode, launchTimeout],
+    [push, applyInstall, launchMode, launchTimeout, refreshPatcherCheck],
   );
 
   /** 保存注入方式（Direct / Hook），下次启动生效 */
@@ -936,7 +942,7 @@ export function useLauncher() {
         autoUpdate: autoUpdateRef.current,
         developer: enabled,
       });
-      push(enabled ? "已开启开发者模式：侧栏显示抓取 / 调试入口" : "已关闭开发者模式");
+      push(enabled ? "已开启开发者模式：侧栏显示抓取 / 调试 / 日志入口" : "已关闭开发者模式");
     },
     [applyUiSettings, push],
   );

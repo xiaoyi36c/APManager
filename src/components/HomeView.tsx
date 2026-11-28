@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Dropdown } from "antd";
+import { Button, Dropdown, Segmented } from "antd";
 import {
   CloudDownloadOutlined,
   DatabaseOutlined,
@@ -12,6 +12,9 @@ import {
   RedoOutlined,
 } from "@ant-design/icons";
 
+import logoAzur from "../assets/logo-azur-promilia.svg";
+import { CHANNEL_LABELS } from "../constants";
+
 import type {
   BusyAction,
   LoaderUpdateInfo,
@@ -20,7 +23,6 @@ import type {
   PatcherRun,
   Status,
 } from "../types";
-import homeVideo from "../assets/home-bg.mp4";
 
 interface HomeViewProps {
   /** 深色背景（自定义壁纸或深色主题），文字用浅色 */
@@ -28,6 +30,13 @@ interface HomeViewProps {
   /** 版本徽章用哪套玻璃：壁纸深→白字，壁纸浅→深字，无壁纸→主题默认 */
   badge: "glass-dark" | "glass-light" | "plain";
   status: Status;
+  /** 当前生效渠道的展示名（官方 / TapTap / 国际服） */
+  channelLabel: string;
+  /** 已检测到的游戏安装（多安装时用滑块切换） */
+  installs: { path: string; channel: string }[];
+  /** 当前启用的游戏目录 */
+  gamePath: string;
+  onSelectInstall: (install: { path: string; channel: string }) => void;
   busy: BusyAction;
   version: string | null;
   loaderUpdate: LoaderUpdateInfo | null;
@@ -51,6 +60,11 @@ interface HomeViewProps {
   onOpenMod: () => Promise<void>;
   onOpenShaderFixes: () => Promise<void>;
   onOpenGameDir: () => Promise<void>;
+}
+
+/** 路径归一化，用于比较「当前目录」与检测到的安装 */
+function normPath(p: string): string {
+  return p.replace(/\//g, "\\").toLowerCase();
 }
 
 /** 字节 → 可读大小（GB 保留 1 位，不足 1GB 用 MB） */
@@ -97,6 +111,10 @@ export function HomeView({
   onDark,
   badge,
   status,
+  channelLabel,
+  installs,
+  gamePath,
+  onSelectInstall,
   busy,
   version,
   loaderUpdate,
@@ -121,10 +139,11 @@ export function HomeView({
   const showInstall = !status.installed || loaderUpdate?.hasUpdate === true;
   const installLabel = status.installed ? "更新加载器" : "准备加载器";
 
-  // 游戏本体下载状态机（官方启动器协议）
+  // 游戏本体下载状态机（官方启动器协议；TapTap 等渠道由对应客户端更新，不在此列）
   const downloading = patcherRun !== "idle";
-  const gameMissing = patcherCheck?.state === "not_installed";
-  const gameOutdated = patcherCheck?.state === "outdated";
+  const patcherSupported = patcherCheck?.state !== "unsupported";
+  const gameMissing = patcherSupported && patcherCheck?.state === "not_installed";
+  const gameOutdated = patcherSupported && patcherCheck?.state === "outdated";
   const patcherLocked = downloading || locked;
 
   // 运行状态（常驻显示）
@@ -186,53 +205,82 @@ export function HomeView({
     progress && progress.total > 0
       ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
       : 0;
+  // 磁盘空间只在真正要下载时报：新装按包体预估；更新由下载引擎按清单差额判断
   const diskShort =
+    gameMissing &&
     patcherCheck?.freeSpace != null &&
     patcherCheck.needSpace > 0 &&
     patcherCheck.freeSpace < patcherCheck.needSpace;
 
   const currentStatus = hint ?? runtime;
 
-  // 无自定义壁纸时用官方视频做全屏背景（按深色画面处理文字配色）
+  // 滑块选中项按「当前启用的游戏目录」匹配
+  const activeInstallPath = installs.find(
+    (item) => normPath(item.path) === normPath(gamePath),
+  )?.path;
+
+  // 无自定义壁纸时由 App 在窗口底层铺官方视频（全界面），这里只按深色画面处理文字配色
   const videoOn = badge === "plain";
   const onDarkTone = videoOn || onDark;
 
-  const gameLine = status.gameRunning
-    ? "游戏运行中"
-    : gameMissing
-      ? diskShort
-        ? "磁盘空间不足，请更换安装目录"
-        : `包体约 ${fmtSize(patcherCheck?.packageSize ?? 0)}`
-      : gameOutdated
-        ? diskShort
-          ? "磁盘空间不足，请先释放空间"
-          : `新版本 ${patcherCheck?.releaseVersionName ?? ""}`
-        : null;
+  // 副信息行：渠道 + 游戏版本（状态未知时只显示渠道）
+  const localGameVersion = patcherCheck?.localVersion ?? null;
+  const subParts = [`渠道 ${channelLabel}`];
+  if (localGameVersion) {
+    subParts.push(
+      gameOutdated && patcherCheck?.releaseVersionCode
+        ? `游戏 ${localGameVersion} → ${patcherCheck.releaseVersionCode}`
+        : `游戏 ${localGameVersion}`,
+    );
+  } else if (gameMissing) {
+    subParts.push(`游戏未安装 · 包体约 ${fmtSize(patcherCheck?.packageSize ?? 0)}`);
+  }
+  if (status.gameRunning) {
+    subParts.push("游戏运行中");
+  }
+  if (diskShort) {
+    subParts.push("磁盘空间不足");
+  }
+  const subText = subParts.join(" · ");
 
   return (
     <div className={`home-page${onDarkTone ? " on-dark" : ""}${videoOn ? " home-video-on" : ""}`}>
-      {videoOn && (
-        <video className="home-video" autoPlay muted loop playsInline aria-hidden="true">
-          <source src={homeVideo} type="video/mp4" />
-        </video>
-      )}
-
       <header className="home-intro" aria-labelledby="home-title">
-        <p className="home-kicker">
-          <span className="home-kicker-mark" aria-hidden="true">AP</span>
-          <span>Azur Promilia Model Importer</span>
-        </p>
-        <h1 id="home-title">
-          蓝色星原：旅谣
-          <span>模组工作台</span>
-        </h1>
+        <img
+          className="home-logo"
+          src={logoAzur}
+          alt="蓝色星原：旅谣"
+          draggable={false}
+        />
+        <h1 id="home-title">MOD Manager</h1>
       </header>
 
-      <div className="home-status" aria-live="polite" aria-atomic="true">
-        <span className="home-runtime-dot" data-tone={currentStatus.color} aria-hidden="true" />
-        <div className="home-status-text">
-          <strong>{currentStatus.text}</strong>
-          {gameLine && <span>{gameLine}</span>}
+      <div className="home-status-stack">
+        {installs.length > 1 && (
+          <Segmented
+            className="home-channel-switch"
+            size="small"
+            aria-label="切换已安装的游戏渠道"
+            value={activeInstallPath}
+            onChange={(value) => {
+              const match = installs.find((item) => item.path === String(value));
+              if (match) {
+                onSelectInstall(match);
+              }
+            }}
+            options={installs.map((item) => ({
+              value: item.path,
+              label: CHANNEL_LABELS[item.channel] ?? item.channel,
+              title: item.path,
+            }))}
+          />
+        )}
+        <div className="home-status" aria-live="polite" aria-atomic="true">
+          <span className="home-runtime-dot" data-tone={currentStatus.color} aria-hidden="true" />
+          <div className="home-status-text">
+            <strong>{currentStatus.text}</strong>
+            <span className="home-status-sub">{subText}</span>
+          </div>
         </div>
       </div>
 
@@ -362,12 +410,13 @@ export function HomeView({
             />
           </Dropdown>
         </div>
-        <div className="home-version">
-          <span>APManager {version ?? "—"}</span>
-          <span className="sep" aria-hidden="true" />
-          <span>3DMigoto {status.loaderVersion || "—"}</span>
-        </div>
       </section>
+
+      <div className="home-version">
+        <span>APManager {version ?? "—"}</span>
+        <span className="sep" aria-hidden="true" />
+        <span>3DMigoto {status.loaderVersion || "—"}</span>
+      </div>
     </div>
   );
 }

@@ -175,7 +175,8 @@ pub struct ReleaseInfo {
     pub launch_entry: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ReleaseRaw {
     #[serde(default)]
     version_code: String,
@@ -189,6 +190,24 @@ struct ReleaseRaw {
     launch_entry: String,
 }
 
+/// `/gameversion/config` 的 data 结构：版本字段都在 `released` 里
+#[derive(Debug, Clone, Default, Deserialize)]
+struct ReleaseEnvelope {
+    #[serde(default)]
+    released: ReleaseRaw,
+}
+
+fn parse_release(data: serde_json::Value) -> Result<ReleaseRaw, String> {
+    let env: ReleaseEnvelope =
+        serde_json::from_value(data.clone()).map_err(|e| format!("版本数据解析失败: {}", e))?;
+    // 兼容版本字段直接挂在 data 上的返回
+    if env.released.version_code.is_empty() {
+        Ok(serde_json::from_value::<ReleaseRaw>(data).unwrap_or(env.released))
+    } else {
+        Ok(env.released)
+    }
+}
+
 /// 最新 released 版本（对应 /gameversion/config）
 pub fn get_release_info(agent: &Agent) -> Result<ReleaseInfo, String> {
     let data = get_json(
@@ -196,7 +215,7 @@ pub fn get_release_info(agent: &Agent) -> Result<ReleaseInfo, String> {
         "/pc-launcher/client/gameversion/config",
         &[("launcherId", LAUNCHER_ID)],
     )?;
-    let raw: ReleaseRaw = serde_json::from_value(data).map_err(|e| format!("版本数据解析失败: {}", e))?;
+    let raw = parse_release(data)?;
     Ok(ReleaseInfo {
         version_code: raw.version_code,
         version_name: raw.version_name,
@@ -225,6 +244,7 @@ pub struct PackageConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PackageRaw {
     #[serde(default)]
     download_mode: u32,
@@ -235,6 +255,7 @@ struct PackageRaw {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ReleasedRaw {
     #[serde(default)]
     game_package_list: Vec<PackageEntryRaw>,
@@ -243,6 +264,7 @@ struct ReleasedRaw {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PackageEntryRaw {
     #[serde(default)]
     package_type: u32,
@@ -253,6 +275,7 @@ struct PackageEntryRaw {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ExcludeRaw {
     #[serde(default)]
     file_type: u32,
@@ -441,18 +464,70 @@ pub fn free_space(path: &Path) -> Option<u64> {
     best.map(|(_, s)| s)
 }
 
-/// 本地已安装版本记录（安装/更新完成后写入）
+/// 本地已安装版本记录
+///
+/// 两种来源：
+/// 1. `_index/VERSION`——JSON（`{"version":"1.0.0.30","versionName":"1.0.0"}`）或纯文本；
+/// 2. `_index/<version>/` 目录名——TapTap 版只建索引目录、不写 VERSION。
 pub fn local_version(game_root: &Path) -> Option<String> {
-    fs::read_to_string(game_root.join("_index").join("VERSION"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let index_dir = game_root.join("_index");
+    if let Ok(raw) = fs::read_to_string(index_dir.join("VERSION")) {
+        let trimmed = raw.trim();
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if let Some(code) = v.get("version").and_then(|x| x.as_str()) {
+                let code = code.trim();
+                if !code.is_empty() {
+                    return Some(code.to_string());
+                }
+            }
+        }
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    // 回退：_index 下形如 1.0.0.30 的目录，取最大版本
+    let mut newest: Option<String> = None;
+    for entry in fs::read_dir(&index_dir).ok()?.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !is_version_dir(&name) {
+            continue;
+        }
+        if newest.as_deref().map(|cur| version_gt(&name, cur)).unwrap_or(true) {
+            newest = Some(name);
+        }
+    }
+    newest
 }
 
-fn write_local_version(game_root: &Path, version: &str) -> Result<(), String> {
+/// 目录名是否像版本号：只含数字与 `.`，且至少一个 `.`
+fn is_version_dir(name: &str) -> bool {
+    name.contains('.') && name.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// 版本号逐段数值比较（1.0.0.30 > 1.0.0.9）
+fn version_gt(a: &str, b: &str) -> bool {
+    let seg = |v: &str| -> Vec<u64> { v.split('.').map(|s| s.parse::<u64>().unwrap_or(0)).collect() };
+    let (ka, kb) = (seg(a), seg(b));
+    for i in 0..ka.len().max(kb.len()) {
+        let x = *ka.get(i).unwrap_or(&0);
+        let y = *kb.get(i).unwrap_or(&0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+fn write_local_version(game_root: &Path, version: &str, version_name: &str) -> Result<(), String> {
     let dir = game_root.join("_index");
     fs::create_dir_all(&dir).map_err(|e| format!("创建版本目录失败: {}", e))?;
-    fs::write(dir.join("VERSION"), version).map_err(|e| format!("写入版本记录失败: {}", e))
+    let body = serde_json::json!({ "version": version, "versionName": version_name });
+    fs::write(dir.join("VERSION"), serde_json::to_string(&body).unwrap_or_default())
+        .map_err(|e| format!("写入版本记录失败: {}", e))
 }
 
 fn file_md5(path: &Path) -> Option<String> {
@@ -573,6 +648,7 @@ pub fn start_download(
     game_root: PathBuf,
     cfg: PackageConfig,
     version: String,
+    version_name: String,
 ) -> Result<(), String> {
     if state.is_running() {
         return Err("已有下载任务在进行中".to_string());
@@ -622,7 +698,7 @@ pub fn start_download(
         let result = run_engine(ctx.clone(), files);
         match result {
             Ok(()) => {
-                let _ = write_local_version(&ctx.game_root, &version);
+                let _ = write_local_version(&ctx.game_root, &version, &version_name);
                 let total = ctx.total.load(Ordering::SeqCst);
                 emit_progress(&app2, "done", total, total, 0, "");
                 let _ = app2.emit("patcher-done", &version);
@@ -905,4 +981,69 @@ fn download_one_attempt(
     } else {
         last_err
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 服务端 /gameversion/config 的真实返回（get_json 已剥掉 code/msg，这里是 data）
+    const RELEASE_DATA: &str = r#"{"released":{"gameId":35,"gameName":"","gameFolderName":"AzurPromilia_Game","versionCode":"1.0.0.30","versionName":"1.0.0","launchEntry":"AzurPromilia.exe","packageSize":84840079623,"packageInstallSize":84840079623}}"#;
+
+    /// 服务端 /gameversion/packageconfig 的真实返回（data）
+    const PACKAGE_DATA: &str = r#"{"downloadMode":2,"released":{"versionCode":"1.0.0.30","versionName":"1.0.0","packageSize":84840079623,"gamePackageList":[{"packageType":1,"downloadUrl":"azurpromilia/pg_chunk/c000/x/ck.txt","fileSize":148184,"fileMd5":"06c8546f"},{"packageType":2,"downloadUrl":"azurpromilia/pg_item_v2/c000/x/mf.txt","fileSize":15024044,"fileMd5":"3a424275"}],"gameExcludedFileList":[{"fileType":1,"filePath":"CrashSightLog"},{"fileType":2,"filePath":"pcsdk_log.txt"}]},"domainList":["https://syncstation.manjuu.com/"]}"#;
+
+    fn value(raw: &str) -> serde_json::Value {
+        serde_json::from_str(raw).unwrap()
+    }
+
+    #[test]
+    fn release_info_reads_nested_camel_case_fields() {
+        let raw = parse_release(value(RELEASE_DATA)).unwrap();
+        assert_eq!(raw.version_code, "1.0.0.30");
+        assert_eq!(raw.version_name, "1.0.0");
+        assert_eq!(raw.game_folder_name, "AzurPromilia_Game");
+        assert_eq!(raw.launch_entry, "AzurPromilia.exe");
+        assert_eq!(raw.package_size, 84_840_079_623);
+    }
+
+    #[test]
+    fn package_config_reads_reality_manifest() {
+        let raw: PackageRaw = serde_json::from_value(value(PACKAGE_DATA)).unwrap();
+        assert_eq!(raw.download_mode, 2);
+        assert_eq!(raw.domain_list, vec!["https://syncstation.manjuu.com/"]);
+        let manifest = raw
+            .released
+            .game_package_list
+            .iter()
+            .find(|p| p.package_type == 2)
+            .expect("packageType=2 清单");
+        assert_eq!(manifest.file_md5, "3a424275");
+        assert_eq!(raw.released.game_excluded_file_list.len(), 2);
+        assert_eq!(raw.released.game_excluded_file_list[0].file_path, "CrashSightLog");
+        assert_eq!(raw.released.game_excluded_file_list[1].file_type, 2);
+    }
+
+    #[test]
+    fn local_version_reads_official_json() {
+        let dir = std::env::temp_dir().join("apmanager-test-local-version");
+        let index = dir.join("_index");
+        fs::create_dir_all(&index).unwrap();
+
+        fs::write(index.join("VERSION"), r#"{"version":"1.0.0.30","versionName":"1.0.0"}"#).unwrap();
+        assert_eq!(local_version(&dir).as_deref(), Some("1.0.0.30"));
+
+        // 兼容纯文本
+        fs::write(index.join("VERSION"), "1.0.0.29\n").unwrap();
+        assert_eq!(local_version(&dir).as_deref(), Some("1.0.0.29"));
+
+        // TapTap 版不写 VERSION，只有 _index/<version>/ 目录
+        fs::remove_file(index.join("VERSION")).unwrap();
+        fs::create_dir_all(index.join("1.0.0.9")).unwrap();
+        fs::create_dir_all(index.join("1.0.0.30")).unwrap();
+        fs::create_dir_all(index.join("paths")).unwrap();
+        assert_eq!(local_version(&dir).as_deref(), Some("1.0.0.30"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -14,13 +14,15 @@
       {
         "label": "main",
         "title": "APManager · 蓝色星原：旅谣 Model Importer",
-        "width": 1080,
-        "height": 720,
-        "minWidth": 940,
-        "minHeight": 640,
+        "width": 1040,
+        "height": 620,
+        "minWidth": 920,
+        "minHeight": 580,
         "center": true,
         "resizable": true,
         "decorations": false,
+        "transparent": false,
+        "shadow": true,
         "dragDropEnabled": false
       }
     ],
@@ -36,10 +38,13 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "publisher": "APMI Project",
+    "homepage": "https://github.com/xiaoyi36c/APManager",
     "category": "Utility",
-    "copyright": "APManager (加载器基于 XXMI Libs / 3DMigoto fork, GPL)",
-    "shortDescription": "蓝色星原：旅谣 Model Importer",
-    "longDescription": "本地 mod 管理器，加载器基于 3DMigoto fork，以进程注入方式加载，游戏目录保持原版。仅供本地学习研究，请自行评估反作弊风险。",
+    "copyright": "Copyright (C) 2026 APMI Project. 加载器基于 3DMigoto / XXMI Libs（GPL）。",
+    "licenseFile": "installer/EULA.txt",
+    "shortDescription": "蓝色星原：旅谣 模型管理器",
+    "longDescription": "APManager 是面向《蓝色星原：旅谣》的本地 Mod 管理器：以进程注入方式加载模型，游戏目录保持原版，内置资源抓取、调试与版本检查。仅供本地学习研究，请自行评估反作弊风险。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -48,6 +53,20 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "resources": ["../Resources"]
+    "resources": ["../Resources"],
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": true,
+        "compression": "lzma",
+        "startMenuFolder": "APManager",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "uninstallerHeaderImage": "installer/header.bmp"
+      }
+    }
   }
 }

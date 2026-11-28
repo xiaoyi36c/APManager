@@ -1,6 +1,6 @@
 /**
  * 生成 Tauri 打包所需图标。
- * 源图：assets/icon-source.png（512x512，右下角已替换为 MOD 字样）
+ * 源图：assets/icon-transparent.png（448x448，已去除白底与纸纹噪点）
  * 用法：npm run icons
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -263,7 +263,7 @@ function encodeIcns(items) {
 // ---------- 主流程 ----------
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const source = decodePng(readFileSync(join(root, "assets", "icon-source.png")));
+const source = decodePng(readFileSync(join(root, "assets", "icon-transparent.png")));
 
 const outputDir = join(root, "src-tauri", "icons");
 mkdirSync(outputDir, { recursive: true });

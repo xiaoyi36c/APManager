@@ -77,6 +77,8 @@
   flex-shrink: 0;
   min-height: 0;
   background: var(--panel-bg);
+  /* 离开首页时与视频交叉淡出（透明 → 面板底色） */
+  transition: background-color 0.26s ease;
 }
 
 /* ---------- 图标栏 ---------- */
@@ -92,6 +94,8 @@
   background: var(--rail-bg);
   /* 图标栏与导航面板之间的细分割线 */
   border-right: 1px solid var(--hairline);
+  /* 离开首页时与视频交叉淡出（透明 → 图标栏底色） */
+  transition: background-color 0.26s ease, border-color 0.26s ease;
   /* 壁纸模式下 .rail 自带 backdrop-filter（层叠上下文），内部 z-index:3000 的
      提示气泡只在栏内生效，会被 DOM 靠后、同样有 backdrop-filter 的 .panel 盖住；
      抬高 .rail 层级让气泡越过中间栏显示 */
@@ -109,19 +113,20 @@
   overflow: hidden;
   background: transparent;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.15s ease, filter 0.15s ease;
 }
 
 .rail-logo img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
+/* 图标本身透明：悬停投影按图形轮廓走，不画方块底 */
 .rail-logo:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.32));
 }
 
 .rail-logo:focus-visible,
@@ -513,7 +518,21 @@ body.panel-resizing {
   min-height: 0;
   overflow: hidden;
   background: var(--stage-bg);
-  /* 每次切页（key=view 重挂）内容卡轻轻浮入 */
+  /* 首页是透明的（透出视频）：切到内容页时底色渐变过去，
+     与视频淡出同步，避免照片和纯色底硬切一下 */
+  transition: background-color 0.26s ease;
+}
+
+.stage-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  /* 顶部让出标题栏（拖拽区 + 窗口按钮） */
+  padding-top: 30px;
+  /* 每次切页（key=view 重挂）内容轻轻浮入 */
   animation: stage-in 0.22s ease;
 }
 
@@ -526,17 +545,6 @@ body.panel-resizing {
     opacity: 1;
     transform: none;
   }
-}
-
-.stage-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  /* 顶部让出标题栏（拖拽区 + 窗口按钮） */
-  padding-top: 30px;
 }
 
 .stage .page-wrap {
@@ -552,12 +560,13 @@ body.panel-resizing {
   isolation: isolate;
   display: grid;
   grid-template-areas:
-    "intro ."
-    "status actions";
+    "intro intro"
+    "status actions"
+    "foot foot";
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: 1fr auto;
+  grid-template-rows: 1fr auto auto;
   column-gap: 40px;
-  row-gap: 28px;
+  row-gap: 18px;
   align-items: end;
   flex: 1;
   min-height: 0;
@@ -578,15 +587,70 @@ body.panel-resizing {
     linear-gradient(180deg, rgba(8, 13, 26, 0.5) 0%, rgba(8, 13, 26, 0.12) 30%, rgba(8, 13, 26, 0.04) 48%, rgba(6, 10, 22, 0.72) 100%);
 }
 
-/* 官方视频背景（无自定义壁纸时启用） */
-.home-video {
+/* 首页官方视频：铺满整个窗口，压在图标栏 / 侧栏之下（由 App 渲染）
+   左侧与上下各压一层暗色渐变，保证图标与文字可读 */
+.shell-video {
   position: absolute;
   inset: 0;
-  z-index: -2;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #0b1019;
+  /* 常驻但默认隐藏：首页显示，离开首页淡出（与内容页底色交叉） */
+  opacity: 0;
+  transition: opacity 0.26s ease;
+}
+
+.shell-video.is-on {
+  opacity: 1;
+}
+
+.shell-video video {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  pointer-events: none;
+}
+
+.shell-video::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(72% 62% at 14% 20%, rgba(6, 10, 22, 0.56) 0%, rgba(6, 10, 22, 0) 72%),
+    linear-gradient(90deg, rgba(6, 10, 22, 0.66) 0%, rgba(6, 10, 22, 0.3) 16%, rgba(6, 10, 22, 0) 36%),
+    linear-gradient(
+      180deg,
+      rgba(6, 10, 22, 0.46) 0%,
+      rgba(6, 10, 22, 0.12) 26%,
+      rgba(6, 10, 22, 0.04) 48%,
+      rgba(5, 9, 20, 0.7) 100%
+    );
+}
+
+/* 视频之上：图标栏与侧栏透明，文字统一用浅色 */
+.app-shell.has-video .sidebar,
+.app-shell.has-video .rail {
+  background: transparent;
+  border-right-color: rgba(255, 255, 255, 0.07);
+}
+
+.app-shell.has-video {
+  --accent: #6cb0ff;
+  --accent-soft: rgba(108, 176, 255, 0.2);
+  --accent-ink: #b3d2ff;
+  --rail-fg: rgba(235, 241, 252, 0.74);
+  --rail-fg-strong: #fff;
+  --hover: rgba(255, 255, 255, 0.09);
+}
+
+.app-shell.has-video .rail-btn-label {
+  text-shadow: 0 1px 6px rgba(4, 8, 18, 0.6);
+}
+
+/* 遮罩已由 .shell-video 统一承担，首页不再叠自己的 */
+.app-shell.has-video .home-page::before {
+  content: none;
 }
 
 .home-page.on-dark {
@@ -601,61 +665,76 @@ body.panel-resizing {
   min-width: 0;
 }
 
-.home-kicker {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 22px;
-  color: rgba(235, 241, 252, 0.88);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.025em;
-  text-shadow: 0 1px 8px rgba(4, 8, 18, 0.6);
-}
-
-.home-kicker-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #4fd3f7, #2f7bff);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 750;
-  letter-spacing: -0.02em;
-  box-shadow: 0 5px 18px rgba(47, 123, 255, 0.35);
+/* 官方「蓝色星原」矢量字标：源图纯黑填充，用 filter 转白色并加投影 */
+.home-logo {
+  display: block;
+  width: clamp(236px, 30vw, 310px);
+  height: auto;
+  margin: 0 0 18px;
+  user-select: none;
+  filter: brightness(0) invert(1) drop-shadow(0 2px 14px rgba(4, 8, 18, 0.55));
 }
 
 .home-intro h1 {
   margin: 0;
   color: var(--home-ink);
   font-family: "APM Serif", "Source Han Serif SC", "Noto Serif SC", serif;
-  font-size: clamp(38px, 4.6vw, 60px);
+  font-size: clamp(28px, 3.1vw, 42px);
   font-weight: 900;
-  line-height: 1.16;
-  letter-spacing: 0.02em;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
   text-wrap: balance;
   text-shadow: 0 2px 24px rgba(4, 8, 18, 0.55), 0 1px 3px rgba(4, 8, 18, 0.5);
 }
 
-.home-intro h1 span {
-  display: block;
-  margin-top: 10px;
-  color: var(--home-muted);
-  font-size: 0.62em;
-  font-weight: 700;
-  letter-spacing: 0.14em;
+/* 左下角：状态栈（多安装时的渠道滑块 + 运行状态），宽度随内容收拢 */
+.home-status-stack {
+  grid-area: status;
+  justify-self: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
 }
 
-/* 左下角：运行状态 */
+/* 渠道滑块：玻璃化，浮在视频/壁纸上 */
+.home-channel-switch.ant-segmented {
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: rgba(12, 18, 32, 0.4);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  font-size: 12px;
+}
+
+.home-channel-switch.ant-segmented .ant-segmented-item {
+  border-radius: 9px;
+  color: var(--home-muted, rgba(235, 241, 252, 0.72));
+  text-shadow: 0 1px 6px rgba(4, 8, 18, 0.55);
+}
+
+.home-channel-switch.ant-segmented .ant-segmented-item-label {
+  min-height: 22px;
+  padding-inline: 12px;
+  line-height: 22px;
+}
+
+.home-channel-switch.ant-segmented .ant-segmented-item-selected,
+.home-channel-switch.ant-segmented .ant-segmented-thumb {
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
 .home-status {
-  grid-area: status;
   display: flex;
   align-items: center;
   gap: 12px;
-  max-width: 560px;
-  padding: 12px 16px;
+  width: fit-content;
+  max-width: min(520px, 100%);
+  padding: 10px 16px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 14px;
   background: rgba(12, 18, 32, 0.4);
@@ -701,6 +780,13 @@ body.panel-resizing {
   color: var(--home-muted);
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* 副信息行：当前渠道（+ 待更新版本等），保持单行不撑宽胶囊 */
+.home-status-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 右下角启动区 */
@@ -781,18 +867,18 @@ body.panel-resizing {
   color: #fff;
 }
 
-/* 普通玻璃按钮（准备加载器 / 更新加载器） */
+/* 次级玻璃按钮（准备加载器 / 更新加载器）：底色压深，亮部画面上也能看清 */
 .home-page .home-action-row .ant-btn-background-ghost:not(.ant-btn-primary):not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.06);
-  color: #edf2fb;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(8, 13, 26, 0.58);
+  color: #f2f5fb;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .home-page .home-action-row .ant-btn-background-ghost:not(.ant-btn-primary):not(:disabled):hover {
   border-color: rgba(255, 255, 255, 0.55);
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(8, 13, 26, 0.74);
   color: #fff;
 }
 
@@ -856,7 +942,10 @@ body.panel-resizing {
 }
 
 /* 版本号：右下角小字 */
+/* 底部右下角：版本信息单独一行，与按钮右对齐 */
 .home-version {
+  grid-area: foot;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -914,6 +1003,11 @@ body.panel-resizing {
 
 .app-shell.has-wallpaper .stage {
   background: transparent;
+  transition: none;
+}
+
+/* 壁纸模式下关闭内容入场动画：opacity < 1 时玻璃层会采样不到壁纸 */
+.app-shell.has-wallpaper .stage-body {
   animation: none;
 }
 
@@ -1022,8 +1116,8 @@ body.panel-resizing {
     padding-top: 26px;
   }
 
-  .home-kicker {
-    margin-bottom: 14px;
+  .home-logo {
+    margin-bottom: 12px;
   }
 
   .home-lead {

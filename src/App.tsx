@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfigProvider, Modal, theme } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -17,10 +17,11 @@ import { TitleBar } from "./components/TitleBar";
 import { NAV_ENTRIES } from "./components/Nav";
 import type { NavEntry } from "./components/Nav";
 import { PanelResizer } from "./components/PanelResizer";
-import { DEFAULT_GAME_EXE, REPO_URL } from "./constants";
+import { CHANNEL_LABELS, DEFAULT_GAME_EXE, REPO_URL } from "./constants";
 import { useLauncher } from "./hooks/useLauncher";
 import { wallpaperSrc } from "./lib/api";
 import { wallpaperTint } from "./lib/wallpaperTint";
+import homeVideo from "./assets/home-bg.mp4";
 import { isTauri } from "./lib/tauri-env";
 import type { DumpFilter, LogFilter, View } from "./types";
 
@@ -66,12 +67,12 @@ function MainWindow() {
   }, []);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
 
-  // 开发者模式关闭时隐藏「资源抓取」「调试模式」导航
+  // 开发者模式关闭时隐藏抓取 / 调试 / 日志等 devOnly 导航
   const navEntries = useMemo<NavEntry[]>(
     () =>
       launcher.developer
         ? NAV_ENTRIES
-        : NAV_ENTRIES.filter((entry) => entry.key !== "dumps" && entry.key !== "debug"),
+        : NAV_ENTRIES.filter((entry) => !entry.devOnly),
     [launcher.developer],
   );
 
@@ -133,6 +134,35 @@ function MainWindow() {
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
   }, [dark]);
 
+  // 桌面端：标记根元素，供窗口相关的全局样式使用
+  useEffect(() => {
+    document.documentElement.classList.toggle("tauri-root", isTauri);
+  }, []);
+
+  // 首页且没有自定义壁纸时，官方视频铺满整个窗口（图标栏与侧栏透明浮在视频上）
+  const videoOn = view === "home" && !wallpaperOn;
+
+  // 视频层始终挂载（离开首页时暂停播放），靠 opacity 与内容页交叉淡出：
+  // 若在切页瞬间卸载，照片与深色 / 浅色内容页之间会硬切一下
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) {
+      return;
+    }
+    if (videoOn) {
+      void el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  }, [videoOn, wallpaperOn]);
+
+  // 当前生效渠道：优先后端返回的展示名，浏览器预览等无后端时退回本地映射
+  const channelLabel =
+    launcher.channels.find((c) => c.id === launcher.channel)?.name ??
+    CHANNEL_LABELS[launcher.channel] ??
+    launcher.channel;
+
   return (
     <ConfigProvider
       locale={zhCN}
@@ -156,7 +186,7 @@ function MainWindow() {
       <div
         className={`app-shell${wallpaperOn ? " has-wallpaper" : ""}${
           dark ? " theme-dark" : ""
-        }`}
+        }${videoOn ? " has-video" : ""}`}
         style={
           wallpaperOn
             ? ({
@@ -168,8 +198,15 @@ function MainWindow() {
             : undefined
         }
       >
+        {!wallpaperOn && (
+          <div className={`shell-video${videoOn ? " is-on" : ""}`} aria-hidden="true">
+            <video ref={videoRef} autoPlay muted loop playsInline>
+              <source src={homeVideo} type="video/mp4" />
+            </video>
+          </div>
+        )}
         <TitleBar
-          overlay={wallpaperOn}
+          overlay={wallpaperOn || videoOn}
           adaptiveDark={wallpaperOn && launcher.titlebarLight}
         />
 
@@ -219,9 +256,10 @@ function MainWindow() {
             )}
           </div>
 
-          {/* key=view：切页时重挂内容卡，让入场动画每次都能播 */}
-          <main key={view} className={`stage${view === "home" ? " stage-home" : ""}`}>
-            <div className="stage-body">
+          {/* .stage 本身常驻：切页时它的底色与视频做交叉淡出，不能随页面卸载；
+              key=view 挂在内层，让内容卡每次切页都重播入场动画 */}
+          <main className={`stage${view === "home" ? " stage-home" : ""}`}>
+            <div key={view} className="stage-body">
               {view === "home" && (
                 <HomeView
                   onDark={wallpaperOn || dark}
@@ -233,6 +271,10 @@ function MainWindow() {
                       : "plain"
                   }
                   status={launcher.status}
+                  channelLabel={channelLabel}
+                  installs={launcher.installs}
+                  gamePath={launcher.path}
+                  onSelectInstall={launcher.applyInstall}
                   busy={launcher.busy}
                   version={launcher.info?.version ?? null}
                   loaderUpdate={launcher.loaderUpdate}

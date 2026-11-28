@@ -148,8 +148,8 @@ export type UiTheme = "light" | "dark" | "custom";
 
 /** 官方启动器协议：版本 / 下载检查结果（patcher_check） */
 export interface PatcherCheck {
-  /** not_installed | outdated | latest | busy */
-  state: "not_installed" | "outdated" | "latest" | "busy";
+  /** not_installed | outdated | latest | busy | unsupported（非官方渠道不参与更新） */
+  state: "not_installed" | "outdated" | "latest" | "busy" | "unsupported";
   releaseVersionCode: string | null;
   releaseVersionName: string | null;
   /** 服务端标称包体（字节） */

@@ -2,7 +2,7 @@ import { memo } from "react";
 import { GithubOutlined, SettingOutlined } from "@ant-design/icons";
 import { Tooltip } from "./SafeTooltip";
 
-import iconSource from "../../assets/icon-source.png";
+import appIcon from "../../assets/icon-transparent.png";
 import type { View } from "../types";
 import type { NavEntry } from "./Nav";
 
@@ -10,7 +10,7 @@ interface RailProps {
   view: View;
   /** 游戏是否在运行（首页图标角标） */
   gameRunning: boolean;
-  /** 可见导航项（开发者模式关闭时过滤掉抓取 / 调试） */
+  /** 可见导航项（开发者模式关闭时过滤掉抓取 / 调试 / 日志） */
   navEntries: NavEntry[];
   onSelect: (view: View) => void;
   onOpenRepo: () => void;
@@ -33,7 +33,7 @@ export const Rail = memo(function Rail({
         aria-label="APManager 首页"
         title="APManager"
       >
-        <img src={iconSource} alt="" />
+        <img src={appIcon} alt="" />
       </button>
 
       <div className="rail-nav">

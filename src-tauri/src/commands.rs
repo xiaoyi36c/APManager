@@ -563,7 +563,7 @@ use tauri::State as TauriState;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatcherCheck {
-    /// not_installed | outdated | latest | busy
+    /// not_installed | outdated | latest | busy | unsupported（非官方渠道不参与）
     pub state: String,
     pub release_version_code: Option<String>,
     pub release_version_name: Option<String>,
@@ -588,15 +588,32 @@ pub fn patcher_check(app: AppHandle, patcher: TauriState<'_, patcher::PatcherSta
         .filter(|p| !p.is_empty())
         .or_else(|| cfg.game_path.filter(|p| !p.is_empty()));
 
-    let agent = patcher::api_agent();
-    let release = patcher::get_release_info(&agent)?;
-
     let root = install_path.as_ref().map(std::path::PathBuf::from);
     let local_version = root.as_deref().and_then(patcher::local_version);
     let free_space = root
         .as_deref()
         .map(patcher::free_space)
         .unwrap_or_else(|| None);
+
+    // TapTap 等非官方渠道的版本更新由对应客户端负责，本启动器不参与比较与下载
+    if cfg.channel.as_deref().unwrap_or("taptap") != "official" {
+        return Ok(PatcherCheck {
+            state: "unsupported".to_string(),
+            release_version_code: None,
+            release_version_name: None,
+            package_size: 0,
+            game_folder_name: String::new(),
+            launch_entry: String::new(),
+            local_version,
+            install_path,
+            free_space,
+            need_space: 0,
+            paused: patcher.is_paused(),
+        });
+    }
+
+    let agent = patcher::api_agent();
+    let release = patcher::get_release_info(&agent)?;
 
     let state = if patcher.is_running() {
         "busy"
@@ -630,6 +647,11 @@ pub fn patcher_start(
     patcher: TauriState<'_, patcher::PatcherState>,
     path: String,
 ) -> CmdResult<String> {
+    // 只有官方渠道由本启动器负责下载/更新；TapTap 等的版本由对应客户端管理
+    if config::load(&app).channel.as_deref().unwrap_or("taptap") != "official" {
+        return Err("该渠道的版本更新由对应客户端负责（TapTap 版请在 TapTap 中更新）".to_string());
+    }
+
     let root = std::path::PathBuf::from(&path);
     if !root.is_dir() {
         fs::create_dir_all(&root).map_err(|e| format!("创建安装目录失败: {}", e))?;
@@ -642,9 +664,19 @@ pub fn patcher_start(
         return Err(format!("暂不支持服务端下载模式 {}（需要 REALITY=2）", cfg.download_mode));
     }
     let release = patcher::get_release_info(&agent)?;
+    if release.version_code.is_empty() {
+        return Err("服务端未返回版本号，请稍后重试".to_string());
+    }
 
     let version = release.version_code.clone();
-    patcher::start_download(&patcher, app, root, cfg, version.clone())?;
+    patcher::start_download(
+        &patcher,
+        app,
+        root,
+        cfg,
+        version.clone(),
+        release.version_name.clone(),
+    )?;
     Ok(version)
 }
 

@@ -6,6 +6,13 @@ export const REPO_URL = "https://github.com/xiaoyi36c/APManager";
 /** 默认目标进程名，仅用于界面提示 */
 export const DEFAULT_GAME_EXE = "AzurPromilia.exe";
 
+/** 渠道 id → 展示名（后端 CHANNELS 的兜底，浏览器预览等无后端时使用） */
+export const CHANNEL_LABELS: Record<string, string> = {
+  taptap: "TapTap",
+  official: "官方",
+  global: "国际服",
+};
+
 /** 悬浮窗显隐广播事件（Rust 侧广播，主窗口据此同步开关状态） */
 export const OVERLAY_VISIBILITY_EVENT = "apmanager://overlay-visibility";
 
