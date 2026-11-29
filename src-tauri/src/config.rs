@@ -20,7 +20,8 @@ pub struct AppConfig {
     pub auto_update: Option<bool>,
     /// 开发者模式：启用后侧栏显示「资源抓取」「调试模式」
     pub developer_mode: Option<bool>,
-    /// 启动方式：direct（跳过官方启动器）| launcher（经官方启动器自动拉起）| shell | manual
+    /// 启动方式：direct（跳过官方启动器）| deeplink（渠道客户端 deep link 拉起，TapTap 唯一可用）
+    /// | launcher（经官方启动器自动拉起）| shell | manual
     pub launch_mode: Option<String>,
     /// 分发渠道：taptap | official（见 game::CHANNELS）
     pub channel: Option<String>,
@@ -129,29 +130,51 @@ pub fn set_ui_settings(
     store(app, &cfg)
 }
 
-/// 启动方式与超时（direct | launcher | shell | manual）
+/// 规范化写入的启动方式：未知值按 direct 处理（与前端可选项一致）
+fn canonical_launch_mode(mode: &str) -> &'static str {
+    match mode {
+        "deeplink" => "deeplink",
+        "launcher" => "launcher",
+        "shell" => "shell",
+        "manual" => "manual",
+        _ => "direct",
+    }
+}
+
+/// 读取启动方式并做渠道纠正
+///
+/// 缺省 manual（SDK 校验启动来源，直启会被拦）；带 deep link 的渠道（TapTap）
+/// 若存成 direct，按 deeplink 处理——直启必被 SDK 拦下，再转 deep link 的表现
+/// 就是「先直启一次、再拉 TapTap」，游戏窗口会白闪一下。
+fn normalized_launch_mode(stored: Option<&str>, has_deep_link: bool) -> &'static str {
+    let mode = match stored {
+        Some("deeplink") => "deeplink",
+        Some("launcher") => "launcher",
+        Some("shell") => "shell",
+        Some("direct") => "direct",
+        _ => "manual",
+    };
+    if has_deep_link && mode == "direct" {
+        "deeplink"
+    } else {
+        mode
+    }
+}
+
+/// 启动方式与超时（direct | deeplink | launcher | shell | manual）
 ///
 /// 默认 manual：游戏的蛮啾 SDK 会校验启动来源，直启被拦截（弹
 /// 「请使用启动器启动游戏」），由用户从官方渠道启动、APManager 只注入最稳。
 /// 若后续抓到官方渠道的启动参数，可在设置里切回 direct。
 pub fn launch_settings(app: &AppHandle) -> (String, u64) {
     let cfg = load(app);
-    let mode = match cfg.launch_mode.as_deref() {
-        Some("launcher") => "launcher",
-        Some("shell") => "shell",
-        Some("direct") => "direct",
-        _ => "manual",
-    };
+    let channel = crate::game::channel_by_id(cfg.channel.as_deref().unwrap_or("taptap"));
+    let mode = normalized_launch_mode(cfg.launch_mode.as_deref(), channel.deep_link.is_some());
     (mode.to_string(), cfg.launch_timeout.unwrap_or(60).clamp(10, 300))
 }
 
 pub fn set_launch_settings(app: &AppHandle, mode: &str, timeout: u64) -> Result<(), String> {
-    let mode = match mode {
-        "launcher" => "launcher",
-        "shell" => "shell",
-        "manual" => "manual",
-        _ => "direct",
-    };
+    let mode = canonical_launch_mode(mode);
     let mut cfg = load(app);
     cfg.launch_mode = Some(mode.to_string());
     cfg.launch_timeout = Some(timeout.clamp(10, 300));
@@ -208,4 +231,29 @@ pub fn set_apmi_dir(app: &AppHandle, dir: Option<&str>) -> Result<(), String> {
         .filter(|d| !d.is_empty());
     cfg.updated = now_secs();
     store(app, &cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_launch_mode, normalized_launch_mode};
+
+    #[test]
+    fn deeplink_survives_round_trip() {
+        // 设置里选「TapTap」存 deeplink，读回也必须是 deeplink（旧版会存成 direct）
+        assert_eq!(canonical_launch_mode("deeplink"), "deeplink");
+        assert_eq!(normalized_launch_mode(Some("deeplink"), true), "deeplink");
+    }
+
+    #[test]
+    fn deep_link_channel_never_starts_directly() {
+        // TapTap 渠道：直启必被 SDK 拦下，读配置时直接纠正为 deep link
+        assert_eq!(normalized_launch_mode(Some("direct"), true), "deeplink");
+        // 官网渠道没有 deep link，direct 保持原样
+        assert_eq!(normalized_launch_mode(Some("direct"), false), "direct");
+        // 缺省仍是 manual（只注入，由用户自己启动）
+        assert_eq!(normalized_launch_mode(None, true), "manual");
+        // 其它方式不受渠道纠正影响
+        assert_eq!(normalized_launch_mode(Some("launcher"), true), "launcher");
+        assert_eq!(normalized_launch_mode(Some("manual"), true), "manual");
+    }
 }
