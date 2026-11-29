@@ -21,29 +21,45 @@ mod shortcut;
 mod spawn;
 mod window;
 
+/// 悬浮窗全局快捷键的处理：转发到后台线程切换悬浮窗
+fn overlay_shortcut_handler(
+    app: &tauri::AppHandle,
+    _shortcut: &tauri_plugin_global_shortcut::Shortcut,
+    event: tauri_plugin_global_shortcut::ShortcutEvent,
+) {
+    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+        // handler 在主线程（事件循环）里执行，不能同步建窗，
+        // 否则与 toggle_overlay 一样会死锁；转发到后台线程。
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = overlay::toggle(&app) {
+                eprintln!("切换悬浮窗失败: {}", e);
+            }
+        });
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 全局快捷键注册失败不能让整个应用起不来：
+    // 典型场景是已经有一个 APManager 在运行（热键被它占着），此时再启动会报
+    // 「HotKey already registered」。降级为无快捷键启动，悬浮窗仍可从界面打开。
+    let shortcut_plugin = match tauri_plugin_global_shortcut::Builder::new()
+        .with_shortcuts(["ctrl+shift+h"])
+    {
+        Ok(builder) => builder.with_handler(overlay_shortcut_handler),
+        Err(e) => {
+            eprintln!(
+                "[apmanager] 全局快捷键 Ctrl+Shift+H 注册失败（可能已有另一个 APManager 在运行，或快捷键被其他程序占用）：{}。悬浮窗快捷键本次不可用，其余功能不受影响。",
+                e
+            );
+            tauri_plugin_global_shortcut::Builder::new().with_handler(|_app, _shortcut, _event| {})
+        }
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_shortcuts(["ctrl+shift+h"])
-                .expect("注册全局快捷键 Ctrl+Shift+H 失败")
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        // handler 在主线程（事件循环）里执行，不能同步建窗，
-                        // 否则与 toggle_overlay 一样会死锁；转发到后台线程。
-                        let app = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = overlay::toggle(&app) {
-                                eprintln!("切换悬浮窗失败: {}", e);
-                            }
-                        });
-                    }
-                })
-                .build(),
-        )
+        .plugin(shortcut_plugin.build())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::get_status,
