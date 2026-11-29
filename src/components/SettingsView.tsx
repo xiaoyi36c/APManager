@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Alert,
   Button,
@@ -9,8 +9,15 @@ import {
   Switch,
   Typography,
 } from "antd";
-import { CloudDownloadOutlined, PictureOutlined } from "@ant-design/icons";
-
+import {
+  CloudDownloadOutlined,
+  FolderOpenOutlined,
+  PictureOutlined,
+  SettingOutlined,
+  SwapOutlined,
+  UndoOutlined,
+} from "@ant-design/icons";
+import { ApmiCustomizeModal } from "./ApmiCustomizeModal";
 import type {
   ApmiStatus,
   BusyAction,
@@ -46,6 +53,16 @@ interface SettingsViewProps {
   onCheckUpdate: () => void;
   onUpdateLoader: () => void;
   onInstallApmi: () => void;
+  /** 接管 / 覆盖 / 改写配置后刷新运行状态 */
+  onRefreshApmi: () => void;
+  /** 打开任意本地目录（APMI 目录用） */
+  onOpenPath: (path: string) => void;
+  /** 打开 Mods 目录 */
+  onOpenModsDir: () => void;
+  /** 选择新的 APMI 运行时目录（可指向已安装的 APMI） */
+  onChangeApmiDir: () => void;
+  /** 恢复默认 APMI 目录 */
+  onResetApmiDir: () => void;
   onPickWallpaper: () => void;
   onClearWallpaper: () => void;
   children: ReactNode;
@@ -174,10 +191,17 @@ export function SettingsView({
   onCheckUpdate,
   onUpdateLoader,
   onInstallApmi,
+  onRefreshApmi,
+  onOpenPath,
+  onOpenModsDir,
+  onChangeApmiDir,
+  onResetApmiDir,
   onPickWallpaper,
   onClearWallpaper,
   children,
 }: SettingsViewProps) {
+  const [apmiCustomOpen, setApmiCustomOpen] = useState(false);
+
   return (
     <div className="page-wrap page-scroll page-with-heading page-narrow page-settings">
       <header className="page-heading">
@@ -253,10 +277,61 @@ export function SettingsView({
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {apmi
               ? apmi.installed
-                ? `当前版本 ${apmi.version ?? "未知"} · ${apmi.dir}`
+                ? `当前版本 ${apmi.version ?? "未知"}${apmi.custom ? "（自定义目录）" : ""}`
                 : "尚未安装：安装包不再内置运行时，点「下载 APMI 运行时」获取"
               : "正在读取运行时状态…"}
           </Typography.Text>
+          <SettingRow
+            label="APMI 目录"
+            hint="可指到任意位置（如 E:\MOD\APMI）。选到已安装的 APMI 目录会直接接管，Mods / ShaderFixes 原样保留；切换不会搬动已有 Mod。"
+          >
+            <Typography.Text code className="set-path">
+              {apmi?.dir ?? "…"}
+            </Typography.Text>
+            <div className="set-actions">
+              <Button
+                size="small"
+                icon={<FolderOpenOutlined aria-hidden="true" />}
+                onClick={() => apmi && onOpenPath(apmi.dir)}
+                disabled={!apmi || busy !== null}
+              >
+                打开目录
+              </Button>
+              <Button
+                size="small"
+                icon={<SwapOutlined aria-hidden="true" />}
+                onClick={onChangeApmiDir}
+                disabled={busy !== null}
+              >
+                更改目录
+              </Button>
+              {apmi?.custom && (
+                <Button
+                  size="small"
+                  icon={<UndoOutlined aria-hidden="true" />}
+                  onClick={onResetApmiDir}
+                  disabled={busy !== null}
+                >
+                  恢复默认
+                </Button>
+              )}
+            </div>
+          </SettingRow>
+          <SettingRow label="Mods 目录" hint="一个文件夹 = 一个 Mod，放在该目录下的角色名文件夹里。">
+            <Typography.Text code className="set-path">
+              {apmi?.modsDir ?? "…"}
+            </Typography.Text>
+            <div className="set-actions">
+              <Button
+                size="small"
+                icon={<FolderOpenOutlined aria-hidden="true" />}
+                onClick={onOpenModsDir}
+                disabled={busy !== null}
+              >
+                打开目录
+              </Button>
+            </div>
+          </SettingRow>
           <div className="set-actions">
             {apmi && !apmi.installed && (
               <Button
@@ -276,6 +351,13 @@ export function SettingsView({
               disabled={busy === "apmi"}
             >
               检查更新
+            </Button>
+            <Button
+              icon={<SettingOutlined aria-hidden="true" />}
+              onClick={() => setApmiCustomOpen(true)}
+              disabled={busy === "apmi"}
+            >
+              接管与自定义
             </Button>
             {loaderUpdate?.hasUpdate && apmi?.installed && (
               <Button
@@ -382,6 +464,13 @@ export function SettingsView({
           </Typography.Paragraph>
         </div>
       </Card>
+
+      <ApmiCustomizeModal
+        open={apmiCustomOpen}
+        onClose={() => setApmiCustomOpen(false)}
+        onInstallApmi={onInstallApmi}
+        onRefreshApmi={onRefreshApmi}
+      />
     </div>
   );
 }

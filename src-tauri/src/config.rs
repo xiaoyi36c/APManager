@@ -30,6 +30,9 @@ pub struct AppConfig {
     pub inject_mode: Option<String>,
     /// 在线更新后的 3DMigoto 版本
     pub loader_version: Option<String>,
+    /// APMI 运行时目录（自定义安装位置，如 `E:\MOD\APMI`；空 = 默认 `<数据根>\APMI`）
+    #[serde(default)]
+    pub apmi_dir: Option<String>,
     pub version: String,
     pub updated: u64,
 }
@@ -49,6 +52,7 @@ impl Default for AppConfig {
             launch_timeout: None,
             inject_mode: None,
             loader_version: None,
+            apmi_dir: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             updated: 0,
         }
@@ -192,6 +196,16 @@ pub fn set_inject_mode(app: &AppHandle, mode: &str) -> Result<(), String> {
 pub fn set_loader_version(app: &AppHandle, version: &str) -> Result<(), String> {
     let mut cfg = load(app);
     cfg.loader_version = Some(version.to_string());
+    cfg.updated = now_secs();
+    store(app, &cfg)
+}
+
+/// 保存 APMI 运行时目录（None / 空串 = 恢复默认目录）
+pub fn set_apmi_dir(app: &AppHandle, dir: Option<&str>) -> Result<(), String> {
+    let mut cfg = load(app);
+    cfg.apmi_dir = dir
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty());
     cfg.updated = now_secs();
     store(app, &cfg)
 }

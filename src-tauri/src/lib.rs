@@ -1,18 +1,22 @@
 mod apmi;
+mod apmi_custom;
 mod commands;
 mod config;
 mod debug;
 mod game;
+mod hotkeys;
 mod inject;
 mod injector;
 mod install;
 mod keys;
 mod loader;
+mod modmeta;
 mod mods;
 mod net;
 mod overlay;
 mod patcher;
 mod paths;
+mod previews;
 mod shortcut;
 mod spawn;
 mod window;
@@ -60,6 +64,12 @@ pub fn run() {
             commands::update_loader,
             commands::apmi_status,
             commands::apmi_install,
+            commands::apmi_inspect,
+            commands::apmi_read_options,
+            commands::apmi_write_options,
+            commands::apmi_adopt,
+            commands::pick_apmi_dir,
+            commands::set_apmi_dir,
             commands::toggle_overlay,
             commands::read_loader_log,
             commands::list_dumps,
@@ -81,7 +91,25 @@ pub fn run() {
             commands::open_shaderfixes_dir,
             commands::list_mods,
             commands::list_mod_folders,
+            commands::list_character_previews,
             commands::toggle_mod,
+            commands::create_mod_folder,
+            commands::rename_mod_folder,
+            commands::delete_mod_folder,
+            commands::open_mod_folder,
+            commands::rename_mod,
+            commands::delete_mod,
+            commands::get_mod_meta,
+            commands::set_mod_note,
+            commands::set_mod_pinned,
+            commands::create_mod_section,
+            commands::delete_mod_section,
+            commands::set_mod_section,
+            commands::list_mod_hotkeys,
+            commands::set_folder_enabled,
+            commands::toggle_mod_single,
+            commands::pick_mod_sources,
+            commands::import_mods,
             commands::create_desktop_shortcut,
             commands::patcher_check,
             commands::patcher_start,
@@ -93,16 +121,16 @@ pub fn run() {
         ])
         .manage(patcher::PatcherState::default())
         .setup(|app| {
-            // 初始化 3Dm 工作目录（安装版为 <安装目录>\data\Loader，回退 %APPDATA%\APManager\Loader）：
-            // 必须在任何命令使用 paths::d3m_dir() 之前完成，否则会退化成相对路径
-            let loader_dir = paths::init_d3m_dir(app.handle());
-            eprintln!("[apmanager] 工作目录: {}", loader_dir.display());
+            // 初始化 APMI 目录（默认 <安装目录>\data\APMI，可在设置里改到任意位置）：
+            // 必须在任何命令使用 paths::apmi_dir() 之前完成，否则会退化成相对路径
+            let apmi_dir = paths::init_apmi_dir(app.handle());
+            eprintln!("[apmanager] APMI 目录: {}", apmi_dir.display());
             // 迁移旧版随包资源留在工作目录里的遗留文件
-            for line in paths::cleanup_legacy_loader(&loader_dir) {
+            for line in paths::cleanup_legacy_loader(&apmi_dir) {
                 eprintln!("[apmanager] {}", line);
             }
 
-            // 补齐 Mods\角色_<名字>\ 等目录：侧栏列出的角色必须真实存在于磁盘
+            // 补齐 Mods\<角色名>\ 等目录：侧栏列出的角色必须真实存在于磁盘
             for line in apmi::ensure_workspace() {
                 eprintln!("[apmanager] {}", line);
             }

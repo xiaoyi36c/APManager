@@ -2,15 +2,23 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import type {
+  ApmiAdoptResult,
+  ApmiApplyResult,
+  ApmiInstance,
+  ApmiOptions,
   ApmiStatus,
   AppInfo,
+  CharacterPreview,
   DebugOption,
   DebugState,
   DumpFile,
   LaunchOutcome,
   LaunchSettings,
   LoaderUpdateInfo,
+  ModHotkey,
   ModItem,
+  ModMeta,
+  ModToggle,
   PatcherCheck,
   Status,
   UiSettings,
@@ -92,10 +100,55 @@ export const api = {
   /** Mods 下的一级目录（含空目录），侧栏显示用户新建的目录 */
   listModFolders: (gameRoot: string) =>
     guard(() => invoke<string[]>("list_mod_folders", { gameRoot })),
+  /** 各角色已保存的预览图（folder → 本地绝对路径） */
+  listCharacterPreviews: (gameRoot: string) =>
+    guard(() => invoke<CharacterPreview[]>("list_character_previews", { gameRoot })),
   /** 在桌面创建「APManager 快速启动」快捷方式（双击即自动启动注入） */
   createDesktopShortcut: () => guard(() => invoke<string>("create_desktop_shortcut")),
   toggleMod: (gameRoot: string, name: string) =>
-    guard(() => invoke<ModItem[]>("toggle_mod", { gameRoot, name })),
+    guard(() => invoke<ModToggle>("toggle_mod", { gameRoot, name })),
+  /** 新建角色 / 场景目录（角色用原名，场景等补分类前缀） */
+  createModFolder: (gameRoot: string, name: string, category: string) =>
+    guard(() => invoke<string[]>("create_mod_folder", { gameRoot, name, category })),
+  renameModFolder: (gameRoot: string, from: string, to: string) =>
+    guard(() => invoke<string[]>("rename_mod_folder", { gameRoot, from, to })),
+  deleteModFolder: (gameRoot: string, name: string) =>
+    guard(() => invoke<string[]>("delete_mod_folder", { gameRoot, name })),
+  /** 在资源管理器打开角色目录（空串 = Mods 根） */
+  openModFolder: (gameRoot: string, folder: string) =>
+    guard(() => invoke<void>("open_mod_folder", { gameRoot, folder })),
+  renameMod: (gameRoot: string, name: string, newName: string) =>
+    guard(() => invoke<ModItem[]>("rename_mod", { gameRoot, name, newName })),
+  deleteMod: (gameRoot: string, name: string) =>
+    guard(() => invoke<ModItem[]>("delete_mod", { gameRoot, name })),
+
+  /** 备注 / 置顶：写配置目录的 mod_meta.json，不改动 Mod 文件夹 */
+  getModMeta: () => guard(() => invoke<ModMeta>("get_mod_meta")),
+  setModNote: (name: string, note: string) =>
+    guard(() => invoke<ModMeta>("set_mod_note", { name, note })),
+  setModPinned: (name: string, pinned: boolean) =>
+    guard(() => invoke<ModMeta>("set_mod_pinned", { name, pinned })),
+
+  /** 外观分区：新建 / 删除自定义分区，以及把某个 Mod 归档到分区 */
+  createModSection: (character: string, name: string, subtitle: string) =>
+    guard(() => invoke<ModMeta>("create_mod_section", { character, name, subtitle })),
+  deleteModSection: (id: string) => guard(() => invoke<ModMeta>("delete_mod_section", { id })),
+  setModSection: (name: string, section: string) =>
+    guard(() => invoke<ModMeta>("set_mod_section", { name, section })),
+
+  /** 只读解析 Mod 的 ini，拿到声明的快捷键 */
+  listModHotkeys: (name: string) => guard(() => invoke<ModHotkey[]>("list_mod_hotkeys", { name })),
+  /** 整组启用 / 停用 */
+  setFolderEnabled: (gameRoot: string, folder: string, enabled: boolean) =>
+    guard(() => invoke<ModItem[]>("set_folder_enabled", { gameRoot, folder, enabled })),
+  /** 单选模式：启用目标并停用同目录其它 mod */
+  toggleModSingle: (gameRoot: string, name: string) =>
+    guard(() => invoke<ModItem[]>("toggle_mod_single", { gameRoot, name })),
+  /** 选择要导入的 mod 文件（多选 ini/zip）或文件夹 */
+  pickModSources: (mode: "files" | "folder") =>
+    guard(() => invoke<string[]>("pick_mod_sources", { mode })),
+  importMods: (gameRoot: string, folder: string, sources: string[]) =>
+    guard(() => invoke<ModItem[]>("import_mods", { gameRoot, folder, sources })),
   openExternal: (url: string) =>
     isTauri ? openUrl(url) : Promise.reject(new Error(PREVIEW_NOTICE)),
   getWallpaper: () => guard(() => invoke<string | null>("get_wallpaper")),
@@ -127,6 +180,22 @@ export const api = {
   apmiStatus: () => guard(() => invoke<ApmiStatus>("apmi_status")),
   /** 下载并安装最新 APMI 运行时（进度走 apmi-progress 事件） */
   apmiInstall: () => guard(() => invoke<string[]>("apmi_install")),
+  /** 检测 APMI 目录里已有的 APMI 实例（版本 / 文件 / 用户数据） */
+  apmiInspect: () => guard(() => invoke<ApmiInstance>("apmi_inspect")),
+  /** 读取 d3dx.ini 的可自定义开关 */
+  apmiReadOptions: () => guard(() => invoke<ApmiOptions>("apmi_read_options")),
+  /** 写入自定义开关（写前自动备份 d3dx.ini） */
+  apmiWriteOptions: (options: ApmiOptions) =>
+    guard(() => invoke<ApmiApplyResult>("apmi_write_options", { options })),
+  /** 接管已有 APMI：source 为空时接管 APMI 目录现有文件 */
+  apmiAdopt: (source: string | null) =>
+    guard(() => invoke<ApmiAdoptResult>("apmi_adopt", { source })),
+  /** 选择已有 APMI 目录 */
+  pickApmiDir: (start: string) =>
+    guard(() => invoke<string | null>("pick_apmi_dir", { start })),
+  /** 切换 APMI 运行时目录（空串 = 恢复默认 `<数据根>\APMI`） */
+  setApmiDir: (path: string) =>
+    guard(() => invoke<string[]>("set_apmi_dir", { path })),
   /** 壁纸标题栏区域是否为浅色（浅色 → 深色图标） */
   wallpaperTitlebarLight: () =>
     guard(() => invoke<boolean>("wallpaper_titlebar_light")),
@@ -168,10 +237,15 @@ function normalizeLaunchSettings(mode: string, timeout: number): LaunchSettings 
   };
 }
 
-/** 把本地图片路径转成可在 WebView 中显示的 asset:// 地址 */
-export function wallpaperSrc(path: string | null): string | null {
+/** 把本地文件路径转成可在 WebView 中显示的 asset:// 地址 */
+export function assetSrc(path: string | null): string | null {
   if (!path || !isTauri) {
     return null;
   }
   return convertFileSrc(path);
+}
+
+/** 壁纸专用的 asset:// 地址（与 assetSrc 相同，保留语义化名字） */
+export function wallpaperSrc(path: string | null): string | null {
+  return assetSrc(path);
 }

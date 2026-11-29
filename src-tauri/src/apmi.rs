@@ -1,12 +1,12 @@
 //! APMI 运行时（3DMigoto fork，APMIv1 API）的下载与安装
 //!
 //! 安装包不再分发 APMI：清单 `apmi.json` 与压缩包 `APMI-<版本>.zip`
-//! 发布在 GitHub Release，程序按需下载到数据目录的 `Loader\`：
+//! 发布在 GitHub Release，程序按需下载到可配置的 APMI 目录（默认 `<数据根>\APMI`）：
 //!
 //! ```text
-//! <数据根>\Loader\d3d11.dll / d3dx.ini / Core\APMI\**   ← 本模块负责
-//! <数据根>\Loader\Mods / ShaderFixes / d3dx_user.ini    ← 用户数据，始终保留
-//! <数据根>\apmi.json                                    ← 已安装版本记录
+//! <APMI 目录>\d3d11.dll / d3dx.ini / Core\APMI\**   ← 本模块负责
+//! <APMI 目录>\Mods / ShaderFixes / d3dx_user.ini    ← 用户数据，始终保留
+//! <数据根>\apmi.json                                ← 已安装版本记录
 //! ```
 //!
 //! 下载走流式读取，按 Content-Length 向前端发 `apmi-progress` 事件；
@@ -31,7 +31,7 @@ const RELEASE_REPO: &str = "xiaoyi36c/APMI";
 const MANIFEST_ASSET: &str = "apmi.json";
 
 /// 解压后必须具备的文件，缺任意一个都视为包损坏
-const REQUIRED: [&str; 4] = [
+pub(crate) const REQUIRED: [&str; 4] = [
     "d3d11.dll",
     "d3dcompiler_47.dll",
     "d3dx.ini",
@@ -77,6 +77,12 @@ pub struct ApmiStatus {
     pub missing: Vec<String>,
     /// 运行时目录（展示用）
     pub dir: String,
+    /// Mods 目录（`<dir>\Mods`）
+    pub mods_dir: String,
+    /// 默认运行时目录（用于「恢复默认」与自定义标记）
+    pub default_dir: String,
+    /// 是否使用了自定义目录
+    pub custom: bool,
 }
 
 /// 下载进度事件
@@ -114,24 +120,29 @@ pub fn fetch_manifest() -> Result<Manifest, String> {
 
 /// 当前安装状态
 pub fn status(app: &AppHandle) -> ApmiStatus {
-    let dir = paths::d3m_dir();
+    let dir = paths::apmi_dir();
+    let default_dir = paths::default_apmi_dir(app);
     let missing: Vec<String> = REQUIRED
         .iter()
         .filter(|rel| !dir.join(rel).is_file())
         .map(|rel| rel.to_string())
         .collect();
     let record = read_record(&paths::config_dir(app));
-    // 兼容从随包版本升级上来的旧安装：没有记录文件时退回 config.json 的版本
+    // 版本来源优先级：本程序安装记录 → 接管目录里 main.ini 的版本 → config 里的旧记录
     let version = record
         .as_ref()
         .map(|r| r.version.clone())
         .filter(|v| !v.is_empty())
+        .or_else(|| crate::apmi_custom::detect_version(&dir))
         .or_else(|| crate::config::load(app).loader_version.filter(|v| !v.is_empty()));
     ApmiStatus {
         installed: missing.is_empty(),
         version,
         installed_at: record.map(|r| r.installed_at),
         missing,
+        mods_dir: dir.join("Mods").display().to_string(),
+        default_dir: default_dir.display().to_string(),
+        custom: dir != default_dir,
         dir: dir.display().to_string(),
     }
 }
@@ -198,7 +209,7 @@ pub fn install(app: &AppHandle) -> Result<Vec<String>, String> {
     }
 
     emit_progress(app, "extract", 0, 0);
-    let mut log = install_from_zip(&zip_path, &data_dir, &paths::d3m_dir(), &manifest)?;
+    let mut log = install_from_zip(&zip_path, &data_dir, &paths::apmi_dir(), &manifest)?;
 
     let _ = config_set_version(app, &manifest.version);
     let _ = fs::remove_file(&zip_path);
@@ -206,32 +217,35 @@ pub fn install(app: &AppHandle) -> Result<Vec<String>, String> {
 
     emit_progress(app, "done", 0, 0);
     log.extend(ensure_workspace());
-    log.push(format!("APMI 运行时 {} 已安装到 {}", manifest.version, paths::d3m_dir().display()));
+    log.push(format!("APMI 运行时 {} 已安装到 {}", manifest.version, paths::apmi_dir().display()));
     Ok(log)
 }
 
-/// 运行时就绪后铺好工作目录骨架：`Mods` / `ShaderFixes` 与默认角色目录，
-/// 保证侧栏列出的 `角色_<名字>` 在磁盘上真实存在（下载完即可用，无需再点准备）
+/// 运行时就绪后铺好 APMI 目录骨架：`Mods` / `ShaderFixes` 与默认角色目录，
+/// 保证侧栏列出的 `<角色名>` 在磁盘上真实存在（下载完即可用，无需再点准备）
 ///
 /// 启动时也会调用一次，用于修复旧版本「侧栏有角色、磁盘上没有目录」的状态。
 pub(crate) fn ensure_workspace() -> Vec<String> {
     let mut log: Vec<String> = Vec::new();
-    let loader = paths::d3m_dir();
+    let apmi = paths::apmi_dir();
     for sub in ["Mods", "ShaderFixes"] {
-        let _ = fs::create_dir_all(loader.join(sub));
+        let _ = fs::create_dir_all(apmi.join(sub));
     }
 
-    let mods_root = loader.join("Mods");
+    let mods_root = apmi.join("Mods");
     let created = crate::mods::ensure_character_dirs(&mods_root);
     if created > 0 {
         log.push(format!(
-            "已创建 {} 个默认角色目录（Mods\\角色_<角色名>\\）",
+            "已创建 {} 个默认角色目录（Mods\\<角色名>\\）",
             created
         ));
     }
-    let removed = crate::mods::cleanup_legacy_character_dirs(&mods_root);
-    if removed > 0 {
-        log.push(format!("已清理 {} 个旧版空角色目录", removed));
+    let migrated = crate::mods::migrate_character_dirs(&mods_root);
+    if migrated > 0 {
+        log.push(format!(
+            "已迁移 {} 个角色目录（去掉「角色_」前缀）",
+            migrated
+        ));
     }
     log
 }
@@ -267,14 +281,22 @@ fn install_from_zip(
     }
 
     fs::create_dir_all(loader_dir).map_err(|e| format!("创建运行时目录失败: {}", e))?;
+    let mut log: Vec<String> = Vec::new();
+    // 覆盖前备份现有 d3dx.ini：用户可能在这份配置里调过狩猎 / 日志开关
+    match crate::apmi_custom::backup_ini(data_dir, loader_dir, "runtime") {
+        Ok(Some(backup)) => log.push(format!("已备份旧 d3dx.ini 到 {}", backup.path)),
+        Ok(None) => {}
+        Err(e) => log.push(format!("备份旧 d3dx.ini 失败（继续覆盖）: {}", e)),
+    }
     let copied = copy_tree_overwrite(&root, loader_dir)?;
     write_record(data_dir, manifest)?;
 
     let _ = fs::remove_dir_all(&staging);
-    Ok(vec![format!(
+    log.push(format!(
         "已写入 {} 个运行时文件（Mods / ShaderFixes 保留）",
         copied
-    )])
+    ));
+    Ok(log)
 }
 
 /// 递归覆盖写入：Mods / ShaderFixes / d3dx_user.ini 不在包里，因此天然保留
@@ -412,16 +434,27 @@ pub fn read_record(data_dir: &Path) -> Option<Record> {
 }
 
 fn write_record(data_dir: &Path, manifest: &Manifest) -> Result<(), String> {
+    write_record_raw(data_dir, &manifest.version, &manifest.url)
+}
+
+/// 写版本记录（接管本地已有安装时也用这里登记版本与来源）
+pub fn write_record_raw(data_dir: &Path, version: &str, source: &str) -> Result<(), String> {
     let record = Record {
-        version: manifest.version.clone(),
+        version: version.to_string(),
         installed_at: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0),
-        source: manifest.url.clone(),
+        source: source.to_string(),
     };
     let text = serde_json::to_string_pretty(&record).map_err(|e| format!("序列化记录失败: {}", e))?;
+    let _ = fs::create_dir_all(data_dir);
     fs::write(record_path(data_dir), text).map_err(|e| format!("写入版本记录失败: {}", e))
+}
+
+/// 删除版本记录（切换到没有运行时的目录时调用，避免状态栏显示过期版本）
+pub fn clear_record(data_dir: &Path) {
+    let _ = fs::remove_file(record_path(data_dir));
 }
 
 /// 同步 `config.json` 的 loader_version（设置页 / 状态栏展示用）
@@ -467,15 +500,15 @@ mod tests {
         zip.finish().unwrap();
     }
 
-    /// 解压安装：必需文件写入 Loader，用户的 Mods / d3dx_user.ini 不被覆盖
+    /// 解压安装：必需文件写入 APMI 目录，用户的 Mods / d3dx_user.ini 不被覆盖
     #[test]
     fn install_zip_keeps_user_data() {
         let base = std::env::temp_dir().join(format!("apmanager-apmi-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let data = base.join("data");
         let loader = data.join("Loader");
-        fs::create_dir_all(loader.join("Mods").join("角色_佩佩")).unwrap();
-        fs::write(loader.join("Mods").join("角色_佩佩").join("model.ini"), b"user").unwrap();
+        fs::create_dir_all(loader.join("Mods").join("佩佩")).unwrap();
+        fs::write(loader.join("Mods").join("佩佩").join("model.ini"), b"user").unwrap();
         fs::write(loader.join("d3dx_user.ini"), b"user-ini").unwrap();
         fs::create_dir_all(&data).unwrap();
 
@@ -504,7 +537,7 @@ mod tests {
         assert!(loader.join("d3d11.dll").is_file());
         assert!(loader.join("Core").join("APMI").join("main.ini").is_file());
         assert_eq!(
-            fs::read(loader.join("Mods").join("角色_佩佩").join("model.ini")).unwrap(),
+            fs::read(loader.join("Mods").join("佩佩").join("model.ini")).unwrap(),
             b"user"
         );
         assert_eq!(fs::read(loader.join("d3dx_user.ini")).unwrap(), b"user-ini");
@@ -515,7 +548,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// 必需文件缺失时整体失败，且不动已有的 Loader
+    /// 必需文件缺失时整体失败，且不动已有的 APMI 目录
     #[test]
     fn install_zip_rejects_incomplete_package() {
         let base = std::env::temp_dir().join(format!("apmanager-apmi-bad-{}", std::process::id()));

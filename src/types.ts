@@ -48,12 +48,55 @@ export interface LaunchSettings {
 export type InjectMode = "direct" | "hook";
 
 export interface ModItem {
-  /** 相对 Mods 目录的路径 */
+  /** 相对 Mods 目录的路径：角色目录/Mod 文件夹 */
   name: string;
-  /** 文件绝对路径 */
+  /** Mod 文件夹绝对路径 */
   path: string;
   enabled: boolean;
+  /** 文件夹递归总大小（含贴图、预览） */
   size: number;
+  /** 递归 ini 数量（含变体备份，仅展示） */
+  iniCount: number;
+  /** Mod 文件夹一级目录里的任意一张图片（绝对路径），没有则为 null */
+  preview?: string | null;
+}
+
+/** 单条启停结果：带方向，用于「已启用 / 已停用」提示 */
+export interface ModToggle {
+  mods: ModItem[];
+  name: string;
+  enabled: boolean;
+}
+
+/** 自定义外观分区（只做整理与筛选，不移动 Mod 文件） */
+export interface ModSection {
+  /** `custom:<毫秒时间戳>` */
+  id: string;
+  name: string;
+  /** 副标题 / 英文名 */
+  subtitle?: string;
+}
+
+/** 单个 Mod 的本地备注 / 置顶 / 外观分区（存在配置目录，不改动 Mod 文件夹） */
+export interface ModMeta {
+  /** Mod 相对路径 → 备注文本 */
+  notes: Record<string, string>;
+  /** 置顶的 Mod 相对路径 */
+  pinned: string[];
+  /** 角色目录 → 自定义分区 */
+  sections: Record<string, ModSection[]>;
+  /** Mod 相对路径 → 分区 id；没有记录视为「原角色」 */
+  sectionOf: Record<string, string>;
+}
+
+/** Mod 的 ini 里声明的快捷键（只读解析） */
+export interface ModHotkey {
+  /** 段名去掉 Key 前缀：上衣 / 裙子 */
+  name: string;
+  /** 键位：- / Ctrl+H / 鼠标左键 */
+  key: string;
+  /** 行为：cycle / toggle / hold */
+  kind: string;
 }
 
 export type LogLevel = "info" | "ok" | "warn" | "error";
@@ -106,6 +149,7 @@ export type BusyAction =
   | "launch"
   | "restore"
   | "toggle"
+  | "mods"
   | "wallpaper"
   | "debug"
   | "update"
@@ -206,6 +250,20 @@ export interface ApmiStatus {
   missing: string[];
   /** 运行时目录 */
   dir: string;
+  /** Mods 目录（`<dir>\Mods`） */
+  modsDir: string;
+  /** 默认运行时目录（`<数据根>\APMI`） */
+  defaultDir: string;
+  /** 是否使用自定义目录 */
+  custom: boolean;
+}
+
+/** 角色预览图（list_character_previews） */
+export interface CharacterPreview {
+  /** 角色目录名 */
+  folder: string;
+  /** 本地图片绝对路径 */
+  path: string;
 }
 
 /** APMI 下载进度（apmi-progress 事件） */
@@ -215,4 +273,63 @@ export interface ApmiProgress {
   downloaded: number;
   total: number;
   percent: number;
+}
+
+/** 运行时文件是否存在（apmi_inspect） */
+export interface ApmiFileState {
+  rel: string;
+  present: boolean;
+}
+
+/** d3dx.ini 自动备份（写配置 / 覆盖更新前生成） */
+export interface ApmiBackupInfo {
+  name: string;
+  /** Unix 秒 */
+  createdAt: number;
+  path: string;
+}
+
+/** APMI 实例检测结果（apmi_inspect） */
+export interface ApmiInstance {
+  dir: string;
+  /** apmanager：本程序安装；foreign：已有文件但无记录；partial：文件不全；none：没有 */
+  origin: "apmanager" | "foreign" | "partial" | "none";
+  installed: boolean;
+  version: string | null;
+  /** 从 Core\APMI\main.ini 识别的版本 */
+  detectedVersion: string | null;
+  files: ApmiFileState[];
+  modFolders: number;
+  modFiles: number;
+  shaderFixes: number;
+  userIni: boolean;
+  /** 游戏目录里是否还留着常驻部署 */
+  gameDirDeployed: boolean;
+  backups: ApmiBackupInfo[];
+}
+
+/** 可自定义的 APMI 运行时配置（写 d3dx.ini） */
+export interface ApmiOptions {
+  /** 0 关闭 / 1 开启 / 2 软开关（游戏内小键盘 0 切换） */
+  hunting: number;
+  debugLog: boolean;
+  logCalls: boolean;
+  warnings: boolean;
+  crashHandler: boolean;
+  debugger: boolean;
+}
+
+/** 写配置结果（apmi_write_options） */
+export interface ApmiApplyResult {
+  options: ApmiOptions;
+  backup: ApmiBackupInfo | null;
+  log: string[];
+}
+
+/** 接管已有 APMI 的结果（apmi_adopt） */
+export interface ApmiAdoptResult {
+  instance: ApmiInstance;
+  log: string[];
+  backup: ApmiBackupInfo | null;
+  copied: number;
 }

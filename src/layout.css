@@ -4,14 +4,14 @@
 /* 官方启动器同款思源宋体（首页标题美术对齐） */
 @font-face {
   font-family: "APM Serif";
-  src: url("../assets/fonts/SourceHanSerifSC-Heavy.woff2") format("woff2");
+  src: url("./assets/fonts/SourceHanSerifSC-Heavy.woff2") format("woff2");
   font-weight: 900;
   font-display: swap;
 }
 
 @font-face {
   font-family: "APM Serif";
-  src: url("../assets/fonts/SourceHanSerifSC-Bold.woff2") format("woff2");
+  src: url("./assets/fonts/SourceHanSerifSC-Bold.woff2") format("woff2");
   font-weight: 700;
   font-display: swap;
 }

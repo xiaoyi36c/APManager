@@ -45,18 +45,18 @@ pub fn read_manifest(app: &AppHandle) -> Option<Manifest> {
     serde_json::from_str::<Manifest>(&raw).ok()
 }
 
-/// 「已准备」= APManager 侧工作目录里的加载器文件齐全
+/// 「已准备」= APMI 目录里的加载器文件齐全
 ///
-/// 加载器完全装在 APManager 侧（`%APPDATA%\APManager\Loader`），游戏目录不落任何文件，
-/// 因此是否已准备与当前游戏安装目录无关：切渠道 / 换安装不需要重新准备，
-/// 只有文件缺失或版本被清掉时才需要重新准备。
+/// 加载器完全装在 APMI 目录（默认 `<数据根>\APMI`，可在设置里换位置），
+/// 游戏目录不落任何文件，因此是否已准备与当前游戏安装目录无关：
+/// 切渠道 / 换安装不需要重新准备，只有文件缺失或版本被清掉时才需要重新准备。
 pub fn is_installed(_app: &AppHandle, _game_root: &Path) -> bool {
     paths::loader_files_ready()
 }
 
 /// 准备注入式加载（参考 XXMI）
 ///
-/// 3DMigoto 的 dll / d3dx.ini / Mods / ShaderFixes 全部放在 APManager 侧的工作目录，
+/// 3DMigoto 的 dll / d3dx.ini / Mods / ShaderFixes 全部放在 APMI 目录，
 /// 启动游戏时把 dll 注入进程即可；**游戏目录不落任何文件**。
 pub fn install(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, String> {
     let mut log: Vec<String> = Vec::new();
@@ -72,41 +72,44 @@ pub fn install(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, String>
         return Err("游戏正在运行，请先退出游戏再准备".to_string());
     }
 
-    // 1) APMI 运行时由下载模块安装到工作目录；未就绪时引导用户先在首页下载
+    // 1) APMI 运行时由下载模块安装到 APMI 目录；未就绪时引导用户先在首页下载
     crate::apmi::ensure_ready(app)?;
     log.push(format!(
         "APMI 运行时版本: {}",
         crate::loader::installed_version(app)
     ));
 
-    let d3m = paths::d3m_dir();
+    let apmi = paths::apmi_dir();
 
-    // 2) 工作目录骨架（APMI 从 d3dx.ini 同级目录找 Mods / ShaderFixes）
+    // 2) APMI 目录骨架（APMI 从 d3dx.ini 同级目录找 Mods / ShaderFixes）
     for sub in ["Mods", "ShaderFixes"] {
-        fs::create_dir_all(d3m.join(sub)).map_err(|e| format!("创建 {} 失败: {}", sub, e))?;
+        fs::create_dir_all(apmi.join(sub)).map_err(|e| format!("创建 {} 失败: {}", sub, e))?;
     }
-    // 默认角色目录：Mods\角色_<角色名>\（promilia.wiki 角色图鉴中文名），
-    // 并顺手清掉旧版无前缀的空角色目录，避免侧栏出现两套条目
-    let created_dirs = mods::ensure_character_dirs(&d3m.join("Mods"));
-    let removed_dirs = mods::cleanup_legacy_character_dirs(&d3m.join("Mods"));
+    // 默认角色目录：Mods\<角色名>\（promilia.wiki 角色图鉴中文名），
+    // 并把旧版「角色_<名字>」目录迁移成不带前缀的形式
+    let created_dirs = mods::ensure_character_dirs(&apmi.join("Mods"));
+    let migrated_dirs = mods::migrate_character_dirs(&apmi.join("Mods"));
     if created_dirs > 0 {
         log.push(format!(
-            "已创建 {} 个角色目录（Mods\\角色_<角色名>\\）",
+            "已创建 {} 个角色目录（Mods\\<角色名>\\）",
             created_dirs
         ));
     }
-    if removed_dirs > 0 {
-        log.push(format!("已清理 {} 个旧版空角色目录", removed_dirs));
+    if migrated_dirs > 0 {
+        log.push(format!(
+            "已迁移 {} 个角色目录（去掉「角色_」前缀）",
+            migrated_dirs
+        ));
     }
     // 清理历史遗留的大日志（calls=1 排查日志可能膨胀到数 GB）
-    let stale_log = d3m.join("d3d11_log.txt");
+    let stale_log = apmi.join("d3d11_log.txt");
     if stale_log.is_file() {
         match fs::remove_file(&stale_log) {
             Ok(()) => log.push("已清理上次运行留下的 d3d11_log.txt".to_string()),
             Err(_) => log.push("d3d11_log.txt 被占用（游戏未退出？），跳过清理".to_string()),
         }
     }
-    let readme = d3m.join("Mods").join("README.txt");
+    let readme = apmi.join("Mods").join("README.txt");
     if !readme.is_file() {
         let _ = fs::write(
             &readme,
@@ -120,10 +123,10 @@ pub fn install(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, String>
         if !src.is_dir() {
             continue;
         }
-        match copy_dir_missing(&src, &d3m.join(sub)) {
+        match copy_dir_missing(&src, &apmi.join(sub)) {
             Ok(0) => {}
             Ok(count) => log.push(format!(
-                "已从游戏目录迁移 {} 个文件到 APManager\\Loader\\{}",
+                "已从游戏目录迁移 {} 个文件到 APMI 目录\\{}",
                 count, sub
             )),
             Err(e) => log.push(format!("迁移 {} 时出错: {}", sub, e)),
@@ -157,8 +160,8 @@ pub fn install(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, String>
 
     config::save_game_path(app, &game_root.to_string_lossy())?;
     log.push(format!(
-        "准备完成：游戏目录零文件，3Dm 工作目录 {}（Mods / ShaderFixes 都在这里）",
-        d3m.display()
+        "准备完成：游戏目录零文件，APMI 目录 {}（Mods / ShaderFixes 都在这里）",
+        apmi.display()
     ));
     Ok(log)
 }
@@ -185,7 +188,7 @@ fn copy_dir_missing(src: &Path, dst: &Path) -> Result<usize, String> {
 
 /// 卸载：清掉游戏目录里 APManager 曾经放过的文件（注入式下应已为零文件）
 ///
-/// 不再动 `Mods\` / `ShaderFixes\`，也保留 APManager 侧工作目录里的用户 mod。
+/// 不再动 `Mods\` / `ShaderFixes\`，也保留 APMI 目录里的用户 mod。
 pub fn uninstall(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, String> {
     let mut log: Vec<String> = Vec::new();
 
@@ -217,7 +220,7 @@ pub fn uninstall(app: &AppHandle, game_root: &Path) -> Result<Vec<String>, Strin
         log.push("已移除准备记录".to_string());
     }
 
-    log.push("卸载完成：游戏目录保持原版；工作目录里的 Mods / ShaderFixes 保留".to_string());
+    log.push("卸载完成：游戏目录保持原版；APMI 目录里的 Mods / ShaderFixes 保留".to_string());
     Ok(log)
 }
 
@@ -697,7 +700,7 @@ mod tests {
     /// ```text
     /// set APManager_PROBE_DIRECT=1
     /// set APManager_PROBE_ROOT=D:\AzurPromilia\AzurPromilia_Game
-    /// set APManager_PROBE_LOADER=%APPDATA%\APManager\Loader
+    /// set APManager_PROBE_LOADER=D:\MOD\APMI
     /// set APManager_PROBE_CHANNEL=official
     /// cargo test --lib direct_launch_probe -- --nocapture
     /// ```

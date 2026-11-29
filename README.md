@@ -18,7 +18,7 @@
 - 渠道支持：官网直装版（直启 + 父进程伪装挂起注入，实测全通）/ TapTap 渠道版（自动降级 deep link 由客户端拉起）；启动方式可选：直接启动（默认）/ 平台客户端 / Shell / 手动
 - 注入方式：**Direct**（远程线程，等 `UnityPlayer.dll` 就绪后注入）；旧配置里的 Hook 已并入 Direct
 - 一键卸载：按清单精确还原或删除，`Mods\` 中的用户文件永久保留
-- Mods 管理：递归列出 mod，一键启用/停用（`DISABLED_` 前缀）
+- Mods 管理：按「角色目录 / Mod 文件夹」列出，一个文件夹 = 一个 Mod，整目录启用/停用（`DISABLED_` 前缀）
 - 运行状态实时监测（游戏进程 / 已准备 / 已注入）
 
 ## 开发
@@ -62,8 +62,8 @@ APManager\
 
 1. 点击 **[自动检测]** 定位游戏（也支持注册表 / 全盘常见路径扫描 / 手动浏览）
 2. 首次使用先点首页 **[下载 APMI 运行时]**（约 3.5 MB，从 GitHub Release 获取）
-3. 点击 **[准备运行环境]** —— 在工作目录准备 `Mods\` / `ShaderFixes\`、刷新运行时文件、写入清单。
-   游戏目录**不会**出现任何文件
+3. 点击 **[准备运行环境]** —— 在 APMI 目录（默认 `<安装目录>\data\APMI`，设置里可改到任意位置）
+   准备 `Mods\` / `ShaderFixes\`、刷新运行时文件、写入清单。游戏目录**不会**出现任何文件
 4. 点 **[启动游戏]**：启动游戏 → 把 3DMigoto 注入游戏进程，**游戏目录始终保持原版**；
    双击游戏启动则不会加载 3DMigoto
    —— 默认的「直接启动」直接拉起 `AzurPromilia.exe`（未发现强制启动器参数），
@@ -87,8 +87,8 @@ APManager\
 ## Mods 工作流
 
 1. 游戏内猎取：小键盘 1/2 浏览像素着色器（目标模型消失即命中），3 标记导出（hash 自动进剪贴板）
-2. 导出的反编译文件在 APManager 工作目录的 `ShaderFixes\`（`%APPDATA%\APManager\Loader\ShaderFixes`）
-3. 修改后的 mod 以 `.ini` + 资源放进同一工作目录的 `Mods\`（自动递归加载，可在界面中一键启停）
+2. 导出的反编译文件在 APMI 目录的 `ShaderFixes\`（默认 `%APPDATA%\APManager\APMI\ShaderFixes`，设置里可换位置）
+3. 修改后的 mod 放进同一 APMI 目录的 `Mods\<角色目录>\<Mod 名>\`（一个文件夹 = 一个 Mod，自动递归加载，可在界面中一键启停）
 4. **F10** 重载配置生效
 
 ## 游戏内按键（可视化键帽）
@@ -113,7 +113,8 @@ APManager\
 
 ## 卸载与回滚
 
-- APManager 只在工作目录（`%APPDATA%\APManager\Loader`）保存加载器、`Mods\`、`ShaderFixes\`，
+- APManager 只在 APMI 目录（默认 `<安装目录>\data\APMI`，设置 → APMI 运行时 可改到任意位置，
+  也可直接指向已安装的 APMI）保存加载器、`Mods\`、`ShaderFixes\`，
   以及配置目录下的 `state.json` 准备记录
 - 卸载会删除清单与旧版残留（`d3d11.dll / d3dcompiler_46.dll / d3dcompiler_47.dll / d3dx.ini / _APManager\`），
   **Mods 中的用户文件保留**

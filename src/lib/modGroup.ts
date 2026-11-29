@@ -1,148 +1,61 @@
-import type { ModItem } from "../types";
-import {
-  defaultCharacterFolders,
-  findCharacter,
-  folderLabel,
-  parseFolder,
-} from "./characters";
+import { defaultCharacterFolders, findCharacter, parseFolder } from "./characters";
 
-/** 散装 mod 的关键词分组（未按角色目录整理时兜底） */
-export interface ModCategory {
-  id: string;
-  label: string;
-  keywords: string[];
-}
-
-/** 根目录散文件的分组：场景 → 武器 → 特效 → 其它 */
-const FALLBACK_CATEGORIES: ModCategory[] = [
-  {
-    id: "scene",
-    label: "场景",
-    keywords: [
-      "场景",
-      "地图",
-      "环境",
-      "建筑",
-      "山水",
-      "城镇",
-      "地形",
-      "scene",
-      "map",
-      "env",
-      "stage",
-      "world",
-    ],
-  },
-  {
-    id: "weapon",
-    label: "武器",
-    keywords: ["武器", "剑", "刀", "枪", "弓", "weapon", "sword", "blade", "bow"],
-  },
-  {
-    id: "effect",
-    label: "特效",
-    keywords: ["特效", "光效", "effect", "fx", "vfx", "shader"],
-  },
-];
-
-const OTHER_CATEGORY: ModCategory = { id: "other", label: "其它", keywords: [] };
-
-/** 名册顺序：默认角色目录（角色_<中文名>）按图鉴顺序排在最前 */
+/** 名册顺序：默认角色目录（直接用中文名）按图鉴顺序排在最前 */
 const DEFAULT_RANK = new Map<string, number>(
   defaultCharacterFolders().map((folder, index) => [folder, index]),
 );
 
-export interface ModGroup {
-  id: string;
-  label: string;
-  mods: ModItem[];
+/** 与 3DMigoto 的 exclude_recursive = DISABLED* 一致：前缀不区分大小写、不要求下划线 */
+const DISABLED_HEAD = "DISABLED";
+
+export function hasDisabledPrefix(name: string): boolean {
+  return (
+    name.length >= DISABLED_HEAD.length &&
+    name.slice(0, DISABLED_HEAD.length).toLowerCase() === DISABLED_HEAD.toLowerCase()
+  );
 }
 
-/** 侧栏显示用的短名：去掉目录、DISABLED_ 前缀与扩展名 */
+/** 去掉 DISABLED 前缀及其后的一个分隔符（_ / - / 空格） */
+export function stripDisabledPrefix(name: string): string {
+  if (!hasDisabledPrefix(name)) {
+    return name;
+  }
+  return name.slice(DISABLED_HEAD.length).replace(/^[_\-\s]/, "");
+}
+
+/** 磁盘上的文件夹名：只取叶子目录、保留 DISABLED 前缀（副标题用，和参考一致） */
+export function modFolderName(name: string): string {
+  return name.split(/[\\/]/).pop() ?? name;
+}
+
+/** 列表显示用的短名：去掉目录、DISABLED 前缀与扩展名 */
 export function displayModName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? name;
-  return base.replace(/^DISABLED_/i, "").replace(/\.(ini|txt)$/i, "");
+  return stripDisabledPrefix(base).replace(/\.(ini|txt)$/i, "");
 }
 
-/** mod 的角色目录名：相对路径第一段（Mods\<角色名>\xxx.ini）；根目录散文件返回 null */
+/** Mod 的角色目录名：相对路径第一段（Mods\<角色名>\<Mod>） */
 export function characterFolder(name: string): string | null {
   const parts = name.split(/[\\/]/);
   return parts.length > 1 ? parts[0] : null;
 }
 
-/** 角色目录的分组标题：命中名册显示「中文名（英文名）」，其余原样 */
-function groupLabel(folder: string): string {
-  return folderLabel(folder);
-}
-
-function matchCategory(name: string): string {
-  const lower = name.toLowerCase();
-  for (const category of FALLBACK_CATEGORIES) {
-    if (category.keywords.some((keyword) => lower.includes(keyword.toLowerCase()))) {
-      return category.id;
-    }
-  }
-  return OTHER_CATEGORY.id;
-}
-
 /**
- * 按角色目录分组（Mods\<角色名>\…，名册角色按图鉴顺序、未知目录排后按字母序）；
- * 根目录散文件退回关键词分组（场景 / 武器 / 特效 / 其它）。空分组会被丢掉。
+ * 目录排序权重：名册角色按图鉴顺序、场景类靠后、其余按字母序。
+ * 角色卡片网格与侧栏共用，避免两套排序。
  */
-export function groupMods(mods: ModItem[]): ModGroup[] {
-  const characterBuckets = new Map<string, ModItem[]>();
-  const fallbackBuckets = new Map<string, ModItem[]>();
-
-  for (const mod of mods) {
-    const folder = characterFolder(mod.name);
-    if (folder) {
-      const list = characterBuckets.get(folder);
-      if (list) {
-        list.push(mod);
-      } else {
-        characterBuckets.set(folder, [mod]);
-      }
-    } else {
-      const id = matchCategory(`${mod.name} ${displayModName(mod.name)}`);
-      const list = fallbackBuckets.get(id);
-      if (list) {
-        list.push(mod);
-      } else {
-        fallbackBuckets.set(id, [mod]);
-      }
-    }
+export function folderRank(folder: string): number {
+  const plain = stripDisabledPrefix(folder);
+  const preset = DEFAULT_RANK.get(plain);
+  if (preset !== undefined) {
+    return preset;
   }
-
-  const rank = (folder: string): number => {
-    const preset = DEFAULT_RANK.get(folder);
-    if (preset !== undefined) {
-      return preset;
-    }
-    const { prefix } = parseFolder(folder);
-    if (prefix === "场景") {
-      return 800;
-    }
-    if (prefix) {
-      return 810;
-    }
-    return findCharacter(folder) ? 820 : 900;
-  };
-  const characterIds = [...characterBuckets.keys()].sort((a, b) => {
-    const diff = rank(a) - rank(b);
-    return diff !== 0 ? diff : a.localeCompare(b, "zh-Hans-CN");
-  });
-
-  const groups: ModGroup[] = characterIds.map((folder) => ({
-    id: folder,
-    label: groupLabel(folder),
-    mods: characterBuckets.get(folder) ?? [],
-  }));
-
-  for (const category of [...FALLBACK_CATEGORIES, OTHER_CATEGORY]) {
-    const list = fallbackBuckets.get(category.id);
-    if (list?.length) {
-      groups.push({ id: category.id, label: category.label, mods: list });
-    }
+  const { prefix } = parseFolder(plain);
+  if (prefix === "场景") {
+    return 800;
   }
-  return groups;
+  if (prefix) {
+    return 810;
+  }
+  return findCharacter(plain) ? 820 : 900;
 }

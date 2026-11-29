@@ -39,8 +39,8 @@ pub fn find_game_pid() -> Option<u32> {
 
 /// 3DMigoto 是否真的加载进了游戏进程
 ///
-/// 注入成功后，游戏进程里会多出一个模块，路径就是工作目录下的
-/// `Loader\d3d11.dll`（不是游戏目录里的代理 dll）。
+/// 注入成功后，游戏进程里会多出一个模块，路径就是 APMI 目录下的
+/// `d3d11.dll`（不是游戏目录里的代理 dll）。
 #[cfg(windows)]
 pub fn is_loader_loaded(dll_path: &Path) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ConfigProvider, Modal, theme } from "antd";
+import { App as AntdApp, ConfigProvider, Modal, theme } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -95,16 +95,18 @@ function MainWindow() {
     setView(next);
     // 切页回到干净状态：搜索清空，筛选复位，避免"进来就是筛过的"
     setQuery("");
+    setSelectedFolder(null);
     setDumpFilter({ kind: "all", file: null });
     setLogFilter("all");
     setSectionId(null);
   }, []);
 
-  // 预览模式支持 ?theme=dark 快速检查深色主题（桌面端仍读设置）
+  // 预览模式支持 ?theme=dark / ?theme=light 快速检查两套主题（桌面端仍读设置）
   const previewTheme = !isTauri
     ? new URLSearchParams(window.location.search).get("theme")
     : null;
-  const uiTheme = previewTheme === "dark" ? "dark" : launcher.uiTheme;
+  const uiTheme =
+    previewTheme === "dark" || previewTheme === "light" ? previewTheme : launcher.uiTheme;
 
   // 自定义主题且设置了壁纸时才铺背景；深色主题整体切深色算法
   const bg = wallpaperSrc(launcher.wallpaper);
@@ -141,6 +143,9 @@ function MainWindow() {
 
   // 首页且没有自定义壁纸时，官方视频铺满整个窗口（图标栏与侧栏透明浮在视频上）
   const videoOn = view === "home" && !wallpaperOn;
+
+  // 角色页已把中间栏的检索 / 分类 / 筛选并入内容区：该页只保留图标栏 + 内容栏
+  const showPanel = view !== "home" && view !== "characters";
 
   // 视频层始终挂载（离开首页时暂停播放），靠 opacity 与内容页交叉淡出：
   // 若在切页瞬间卸载，照片与深色 / 浅色内容页之间会硬切一下
@@ -181,243 +186,273 @@ function MainWindow() {
           fontSize: launcher.fontSize,
           fontFamily: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif',
         },
+        // 弹窗挂在 body 下，用不到 .app-shell 里的深色变量；这里对齐页面卡的底色，
+        // 避免深色主题下弹窗被 antd 算法派生成偏蓝的色块
+        components: {
+          Modal: {
+            contentBg: dark ? "#232c3c" : "#ffffff",
+            headerBg: dark ? "#232c3c" : "#ffffff",
+          },
+        },
       }}
     >
-      <div
-        className={`app-shell${wallpaperOn ? " has-wallpaper" : ""}${
-          dark ? " theme-dark" : ""
-        }${videoOn ? " has-video" : ""}`}
-        style={
-          wallpaperOn
-            ? ({
-                backgroundImage: `url(${bg})`,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
-                "--wall-tint": wallTint ?? undefined,
-              } as React.CSSProperties)
-            : undefined
-        }
-      >
-        {!wallpaperOn && (
-          <div className={`shell-video${videoOn ? " is-on" : ""}`} aria-hidden="true">
-            <video ref={videoRef} autoPlay muted loop playsInline>
-              <source src={homeVideo} type="video/mp4" />
-            </video>
-          </div>
-        )}
-        <TitleBar
-          overlay={wallpaperOn || videoOn}
-          adaptiveDark={wallpaperOn && launcher.titlebarLight}
-        />
+      <AntdApp>
+        <div
+          className={`app-shell${wallpaperOn ? " has-wallpaper" : ""}${
+            dark ? " theme-dark" : ""
+          }${videoOn ? " has-video" : ""}`}
+          style={
+            wallpaperOn
+              ? ({
+                  backgroundImage: `url(${bg})`,
+                  backgroundSize: "cover",
+                  backgroundPosition: "center",
+                  "--wall-tint": wallTint ?? undefined,
+                } as React.CSSProperties)
+              : undefined
+          }
+        >
+          {!wallpaperOn && (
+            <div className={`shell-video${videoOn ? " is-on" : ""}`} aria-hidden="true">
+              <video ref={videoRef} autoPlay muted loop playsInline>
+                <source src={homeVideo} type="video/mp4" />
+              </video>
+            </div>
+          )}
+          <TitleBar
+            overlay={wallpaperOn || videoOn}
+            adaptiveDark={wallpaperOn && launcher.titlebarLight}
+          />
 
-        {!isTauri && (
-          <p className="preview-banner" role="status">
-            浏览器预览模式：未检测到 Tauri 运行时，安装、启动等桌面功能不可用。
-          </p>
-        )}
+          {!isTauri && (
+            <p className="preview-banner" role="status">
+              浏览器预览模式：未检测到 Tauri 运行时，安装、启动等桌面功能不可用。
+            </p>
+          )}
 
-        <div className="shell-main">
-          {/* 图标栏（固定宽）+ 中间栏（可拖宽），与内容栏连成一体 */}
-          <div
-            className="sidebar"
-            style={{ "--panel-w": `${panelWidth}px` } as React.CSSProperties}
-          >
-            <Rail
-              view={view}
-              gameRunning={launcher.status.gameRunning}
-              navEntries={navEntries}
-              onSelect={selectView}
-              onOpenRepo={() => launcher.openExternal(REPO_URL)}
-            />
-
-            {/* 首页不显示中间面板（侧栏收窄为图标栏，框架不变） */}
-            {view !== "home" && (
-              <SidePanel
+          <div className="shell-main">
+            {/* 图标栏（固定宽）+ 中间栏（可拖宽），与内容栏连成一体 */}
+            <div
+              className="sidebar"
+              style={{ "--panel-w": `${panelWidth}px` } as React.CSSProperties}
+            >
+              <Rail
                 view={view}
-                query={query}
-                selectedFolder={selectedFolder}
-                mods={launcher.mods}
-                folders={launcher.folders}
-                dumps={launcher.dumps}
-                dumpFilter={dumpFilter}
-                logFilter={logFilter}
-                sectionId={sectionId}
+                gameRunning={launcher.status.gameRunning}
                 navEntries={navEntries}
-                onQueryChange={setQuery}
-                onSelectFolder={setSelectedFolder}
-                onDumpFilterChange={setDumpFilter}
-                onLogFilterChange={setLogFilter}
-                onJumpSection={setSectionId}
                 onSelect={selectView}
+                onOpenRepo={() => launcher.openExternal(REPO_URL)}
               />
-            )}
 
-            {view !== "home" && (
-              <PanelResizer width={panelWidth} onWidthChange={changePanelWidth} />
-            )}
-          </div>
-
-          {/* .stage 本身常驻：切页时它的底色与视频做交叉淡出，不能随页面卸载；
-              key=view 挂在内层，让内容卡每次切页都重播入场动画 */}
-          <main className={`stage${view === "home" ? " stage-home" : ""}`}>
-            <div key={view} className="stage-body">
-              {view === "home" && (
-                <HomeView
-                  onDark={wallpaperOn || dark}
-                  badge={
-                    wallpaperOn
-                      ? launcher.titlebarLight
-                        ? "glass-light"
-                        : "glass-dark"
-                      : "plain"
-                  }
-                  status={launcher.status}
-                  channelLabel={channelLabel}
-                  installs={launcher.installs}
-                  gamePath={launcher.path}
-                  onSelectInstall={launcher.applyInstall}
-                  busy={launcher.busy}
-                  version={launcher.info?.version ?? null}
-                  loaderUpdate={launcher.loaderUpdate}
-                  apmi={launcher.apmi}
-                  apmiProgress={launcher.apmiProgress}
-                  onInstallApmi={launcher.installApmi}
-                  patcherCheck={launcher.patcherCheck}
-                  patcherRun={launcher.patcherRun}
-                  patcherProgress={launcher.patcherProgress}
-                  onLaunch={launcher.launchGame}
-                  onInstall={launcher.install}
-                  onDownload={launcher.startGameDownload}
-                  onPauseDownload={launcher.pauseGameDownload}
-                  onResumeDownload={launcher.resumeGameDownload}
-                  onCancelDownload={launcher.cancelGameDownload}
-                  onCheckUpdate={launcher.checkLoaderUpdate}
-                  onRestore={launcher.restoreLoader}
-                  onAddShortcut={launcher.createDesktopShortcut}
-                  onOpenMod={launcher.openModsDir}
-                  onOpenShaderFixes={launcher.openShaderFixesDir}
-                  onOpenGameDir={launcher.openGameDir}
-                />
-              )}
-
-              {view === "characters" && (
-                <CharactersView
-                  mods={launcher.mods}
-                  busy={launcher.busy}
+              {/* 首页不显示中间面板（侧栏收窄为图标栏，框架不变） */}
+              {showPanel && (
+                <SidePanel
+                  view={view}
                   query={query}
-                  selectedFolder={selectedFolder}
-                  onToggle={launcher.toggleMod}
-                  onRefresh={launcher.refreshMods}
-                  onOpenFolder={launcher.openModsDir}
-                />
-              )}
-
-              {view === "debug" && (
-                <DebugView
-                  debug={launcher.debug}
-                  busy={launcher.busy !== null}
-                  gameRunning={launcher.status.gameRunning}
-                  overlayVisible={launcher.overlayVisible}
-                  onToggleDebug={launcher.toggleDebug}
-                  onToggleOverlay={launcher.toggleOverlay}
-                  onOpenMod={launcher.openModsDir}
-                  onOpenShaderFixes={launcher.openShaderFixesDir}
-                  onOpenGameDir={launcher.openGameDir}
-                />
-              )}
-
-              {view === "dumps" && (
-                <DumpsView
                   dumps={launcher.dumps}
-                  filter={dumpFilter}
-                  query={query}
-                  busy={launcher.busy === "note"}
-                  onRefresh={launcher.refreshDumps}
-                  onSaveNote={launcher.saveModelNote}
-                  onOpenShaderFixes={launcher.openShaderFixesDir}
+                  dumpFilter={dumpFilter}
+                  logFilter={logFilter}
+                  sectionId={sectionId}
+                  navEntries={navEntries}
+                  onQueryChange={setQuery}
+                  onDumpFilterChange={setDumpFilter}
+                  onLogFilterChange={setLogFilter}
+                  onJumpSection={setSectionId}
+                  onSelect={selectView}
                 />
               )}
 
-              {view === "logs" && (
-                <LogsView
-                    level={logFilter}
-                  query={query}
-                  onClearLogs={launcher.clearLogs}
-                  onOpenMod={launcher.openModsDir}
-                  onOpenShaderFixes={launcher.openShaderFixesDir}
-                  onOpenGameDir={launcher.openGameDir}
-                />
+              {showPanel && (
+                <PanelResizer width={panelWidth} onWidthChange={changePanelWidth} />
               )}
+            </div>
 
-              {view === "settings" && (
-                <SettingsView
-                  theme={launcher.uiTheme}
-                  fontSize={launcher.fontSize}
-                  autoUpdate={launcher.autoUpdate}
-                  developer={launcher.developer}
-                  launchMode={launcher.launchMode}
-                  launchTimeout={launcher.launchTimeout}
-                  channel={launcher.channel}
-                  channels={launcher.channels}
-                  injectMode={launcher.injectMode}
-                  loaderUpdate={launcher.loaderUpdate}
-                  apmi={launcher.apmi}
-                  onInstallApmi={launcher.installApmi}
-                  wallpaper={launcher.wallpaper}
-                  busy={launcher.busy}
-                  version={launcher.info?.version ?? null}
-                  onThemeChange={launcher.setUiTheme}
-                  onFontSizeChange={launcher.setFontSize}
-                  onAutoUpdateChange={launcher.setAutoUpdate}
-                  onDeveloperChange={launcher.setDeveloper}
-                  onLaunchSettingsChange={launcher.updateLaunchSettings}
-                  onChannelChange={launcher.updateChannel}
-                  onInjectModeChange={launcher.updateInjectMode}
-                  onCheckUpdate={launcher.checkLoaderUpdate}
-                  onUpdateLoader={launcher.performLoaderUpdate}
-                  onPickWallpaper={launcher.chooseWallpaper}
-                  onClearWallpaper={launcher.clearWallpaper}
-                >
-                  <GameCard
-                    path={launcher.path}
-                    pathValid={launcher.pathValid}
-                    onPathChange={launcher.setPath}
+            {/* .stage 本身常驻：切页时它的底色与视频做交叉淡出，不能随页面卸载；
+                key=view 挂在内层，让内容卡每次切页都重播入场动画 */}
+            <main className={`stage${view === "home" ? " stage-home" : ""}`}>
+              <div key={view} className="stage-body">
+                {view === "home" && (
+                  <HomeView
+                    onDark={wallpaperOn || dark}
+                    badge={
+                      wallpaperOn
+                        ? launcher.titlebarLight
+                          ? "glass-light"
+                          : "glass-dark"
+                        : "plain"
+                    }
                     status={launcher.status}
-                    gameExe={launcher.info?.gameExe ?? DEFAULT_GAME_EXE}
-                    busy={launcher.busy}
-                    loaderUpdate={launcher.loaderUpdate}
+                    channelLabel={channelLabel}
                     installs={launcher.installs}
-                    onApplyInstall={launcher.applyInstall}
-                    onDetect={launcher.detect}
-                    onBrowse={launcher.browse}
-                    onInstall={launcher.install}
+                    gamePath={launcher.path}
+                    onSelectInstall={launcher.applyInstall}
+                    busy={launcher.busy}
+                    version={launcher.info?.version ?? null}
+                    loaderUpdate={launcher.loaderUpdate}
+                    apmi={launcher.apmi}
+                    apmiProgress={launcher.apmiProgress}
+                    onInstallApmi={launcher.installApmi}
+                    patcherCheck={launcher.patcherCheck}
+                    patcherRun={launcher.patcherRun}
+                    patcherProgress={launcher.patcherProgress}
                     onLaunch={launcher.launchGame}
+                    onInstall={launcher.install}
+                    onDownload={launcher.startGameDownload}
+                    onPauseDownload={launcher.pauseGameDownload}
+                    onResumeDownload={launcher.resumeGameDownload}
+                    onCancelDownload={launcher.cancelGameDownload}
+                    onCheckUpdate={launcher.checkLoaderUpdate}
                     onRestore={launcher.restoreLoader}
-                    onUninstall={requestUninstall}
+                    onAddShortcut={launcher.createDesktopShortcut}
                     onOpenMod={launcher.openModsDir}
                     onOpenShaderFixes={launcher.openShaderFixesDir}
                     onOpenGameDir={launcher.openGameDir}
                   />
-                </SettingsView>
-              )}
-            </div>
-          </main>
-        </div>
+                )}
 
-        <Modal
-          open={confirmUninstall}
-          title="确认卸载 APManager"
-          okText="确认卸载"
-          cancelText="取消"
-          okButtonProps={{ danger: true }}
-          onOk={confirmUninstallAction}
-          onCancel={cancelUninstall}
-          cancelButtonProps={{ disabled: launcher.busy === "uninstall" }}
-        >
-          将移除准备记录与旧版残留在游戏目录里的加载器文件；APManager 工作目录里的 Mods\
-          与 ShaderFixes\ 完整保留。
-        </Modal>
-      </div>
+                {view === "characters" && (
+                  <CharactersView
+                    mods={launcher.mods}
+                    folders={launcher.folders}
+                    previews={launcher.previews}
+                    busy={launcher.busy}
+                    query={query}
+                    selectedFolder={selectedFolder}
+                    onSelectFolder={setSelectedFolder}
+                    onQueryChange={setQuery}
+                    onClearQuery={() => setQuery("")}
+                    actions={{
+                      createFolder: launcher.createFolder,
+                      renameFolder: launcher.renameFolder,
+                      deleteFolder: launcher.deleteFolder,
+                      openModFolder: launcher.openModFolder,
+                      openFolderPath: launcher.openFolderPath,
+                      toggleMod: launcher.toggleMod,
+                      toggleModSingle: launcher.toggleModSingle,
+                      renameMod: launcher.renameMod,
+                      deleteMod: launcher.deleteMod,
+                      setFolderEnabled: launcher.setFolderEnabled,
+                      pickModSources: launcher.pickModSources,
+                      importMods: launcher.importMods,
+                      refresh: launcher.refreshMods,
+                    }}
+                  />
+                )}
+
+                {view === "debug" && (
+                  <DebugView
+                    debug={launcher.debug}
+                    busy={launcher.busy !== null}
+                    gameRunning={launcher.status.gameRunning}
+                    overlayVisible={launcher.overlayVisible}
+                    onToggleDebug={launcher.toggleDebug}
+                    onToggleOverlay={launcher.toggleOverlay}
+                    onOpenMod={launcher.openModsDir}
+                    onOpenShaderFixes={launcher.openShaderFixesDir}
+                    onOpenGameDir={launcher.openGameDir}
+                  />
+                )}
+
+                {view === "dumps" && (
+                  <DumpsView
+                    dumps={launcher.dumps}
+                    filter={dumpFilter}
+                    query={query}
+                    busy={launcher.busy === "note"}
+                    onRefresh={launcher.refreshDumps}
+                    onSaveNote={launcher.saveModelNote}
+                    onOpenShaderFixes={launcher.openShaderFixesDir}
+                  />
+                )}
+
+                {view === "logs" && (
+                  <LogsView
+                    level={logFilter}
+                    query={query}
+                    onClearLogs={launcher.clearLogs}
+                    onOpenMod={launcher.openModsDir}
+                    onOpenShaderFixes={launcher.openShaderFixesDir}
+                    onOpenGameDir={launcher.openGameDir}
+                  />
+                )}
+
+                {view === "settings" && (
+                  <SettingsView
+                    theme={launcher.uiTheme}
+                    fontSize={launcher.fontSize}
+                    autoUpdate={launcher.autoUpdate}
+                    developer={launcher.developer}
+                    launchMode={launcher.launchMode}
+                    launchTimeout={launcher.launchTimeout}
+                    channel={launcher.channel}
+                    channels={launcher.channels}
+                    injectMode={launcher.injectMode}
+                    loaderUpdate={launcher.loaderUpdate}
+                    apmi={launcher.apmi}
+                    onInstallApmi={launcher.installApmi}
+                    onRefreshApmi={() => {
+                      void launcher.refreshApmi();
+                    }}
+                    onOpenPath={launcher.openFolderPath}
+                    onOpenModsDir={launcher.openModsDir}
+                    onChangeApmiDir={launcher.changeApmiDir}
+                    onResetApmiDir={launcher.resetApmiDir}
+                    wallpaper={launcher.wallpaper}
+                    busy={launcher.busy}
+                    version={launcher.info?.version ?? null}
+                    onThemeChange={launcher.setUiTheme}
+                    onFontSizeChange={launcher.setFontSize}
+                    onAutoUpdateChange={launcher.setAutoUpdate}
+                    onDeveloperChange={launcher.setDeveloper}
+                    onLaunchSettingsChange={launcher.updateLaunchSettings}
+                    onChannelChange={launcher.updateChannel}
+                    onInjectModeChange={launcher.updateInjectMode}
+                    onCheckUpdate={launcher.checkLoaderUpdate}
+                    onUpdateLoader={launcher.performLoaderUpdate}
+                    onPickWallpaper={launcher.chooseWallpaper}
+                    onClearWallpaper={launcher.clearWallpaper}
+                  >
+                    <GameCard
+                      path={launcher.path}
+                      pathValid={launcher.pathValid}
+                      onPathChange={launcher.setPath}
+                      status={launcher.status}
+                      gameExe={launcher.info?.gameExe ?? DEFAULT_GAME_EXE}
+                      busy={launcher.busy}
+                      loaderUpdate={launcher.loaderUpdate}
+                      installs={launcher.installs}
+                      onApplyInstall={launcher.applyInstall}
+                      onDetect={launcher.detect}
+                      onBrowse={launcher.browse}
+                      onInstall={launcher.install}
+                      onLaunch={launcher.launchGame}
+                      onRestore={launcher.restoreLoader}
+                      onUninstall={requestUninstall}
+                      onOpenMod={launcher.openModsDir}
+                      onOpenShaderFixes={launcher.openShaderFixesDir}
+                      onOpenGameDir={launcher.openGameDir}
+                    />
+                  </SettingsView>
+                )}
+              </div>
+            </main>
+          </div>
+
+          <Modal
+            open={confirmUninstall}
+            title="确认卸载 APManager"
+            okText="确认卸载"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onOk={confirmUninstallAction}
+            onCancel={cancelUninstall}
+            cancelButtonProps={{ disabled: launcher.busy === "uninstall" }}
+          >
+            将移除准备记录与旧版残留在游戏目录里的加载器文件；APMI 目录里的 Mods\
+            与 ShaderFixes\ 完整保留。
+          </Modal>
+        </div>
+      </AntdApp>
     </ConfigProvider>
   );
 }

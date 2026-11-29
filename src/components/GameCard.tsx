@@ -188,7 +188,7 @@ export const GameCard = memo(function GameCard({
                 ? `目录下未找到 ${gameExe}`
                 : status.installed
                   ? "刷新运行时文件并迁移 Mods / ShaderFixes"
-                  : "准备工作目录，也可直接点「启动游戏」自动完成"
+                  : "准备 APMI 目录，也可直接点「启动游戏」自动完成"
             }
           >
             {status.installed ? "重新准备" : "准备运行环境"}

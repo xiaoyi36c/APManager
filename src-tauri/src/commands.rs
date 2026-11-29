@@ -6,17 +6,21 @@ use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::apmi;
+use crate::apmi_custom;
 use crate::config;
 use crate::debug;
 use crate::game;
+use crate::hotkeys;
 use crate::inject;
 use crate::injector;
 use crate::install;
 use crate::keys;
 use crate::loader;
+use crate::modmeta;
 use crate::mods;
 use crate::patcher;
 use crate::paths;
+use crate::previews;
 use crate::spawn;
 
 pub type CmdResult<T> = Result<T, String>;
@@ -203,6 +207,104 @@ pub async fn apmi_install(app: AppHandle) -> CmdResult<Vec<String>> {
         .map_err(|e| format!("下载任务异常: {}", e))?
 }
 
+/// APMI 运行时检测：APMI 目录里是否已有实例、版本、用户数据量
+#[tauri::command]
+pub fn apmi_inspect(app: AppHandle) -> apmi_custom::Instance {
+    let game_root = config::load(&app).game_path.map(PathBuf::from);
+    apmi_custom::inspect(
+        &paths::config_dir(&app),
+        &paths::apmi_dir(),
+        game_root.as_deref(),
+    )
+}
+
+/// 读取 d3dx.ini 里的可自定义开关
+#[tauri::command]
+pub fn apmi_read_options() -> CmdResult<apmi_custom::Options> {
+    apmi_custom::read_options(&paths::apmi_dir())
+}
+
+/// 写入自定义开关（写前自动备份 d3dx.ini）
+#[tauri::command]
+pub fn apmi_write_options(
+    app: AppHandle,
+    options: apmi_custom::Options,
+) -> CmdResult<apmi_custom::ApplyOutcome> {
+    apmi_custom::write_options(&paths::config_dir(&app), &paths::apmi_dir(), &options)
+}
+
+/// 接管已有 APMI：source 为空时接管当前 APMI 目录现有文件，否则从该目录导入运行时
+#[tauri::command]
+pub fn apmi_adopt(app: AppHandle, source: Option<String>) -> CmdResult<apmi_custom::AdoptOutcome> {
+    if game::is_game_running() {
+        return Err("游戏正在运行，运行时文件被占用；请先退出游戏再接管 / 导入".to_string());
+    }
+    let game_root = config::load(&app).game_path.map(PathBuf::from);
+    let source = source.map(PathBuf::from);
+    apmi_custom::adopt(
+        &paths::config_dir(&app),
+        &paths::apmi_dir(),
+        source.as_deref(),
+        game_root.as_deref(),
+    )
+}
+
+/// 选择 APMI 目录（用于接管已有安装，或指定运行时的安装位置）
+#[tauri::command]
+pub fn pick_apmi_dir(app: AppHandle, start: Option<String>) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let mut dialog = app.dialog().file();
+    if let Some(dir) = start.filter(|s| !s.is_empty()) {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog
+        .blocking_pick_folder()
+        .and_then(|f| f.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+/// 切换 APMI 运行时目录（空串 = 恢复默认 `<数据根>\APMI`）
+///
+/// 指向已安装的 APMI 目录（含 d3dx.ini / Core\APMI）时原地接管并登记版本；
+/// 指向空目录时后续把运行时下载到那里。Mods / ShaderFixes 骨架会一并补齐。
+#[tauri::command]
+pub fn set_apmi_dir(app: AppHandle, path: String) -> CmdResult<Vec<String>> {
+    if game::is_game_running() {
+        return Err("游戏正在运行，APMI 目录被占用；请先退出游戏再切换".to_string());
+    }
+
+    let requested = path.trim();
+    let chosen = if requested.is_empty() {
+        None
+    } else {
+        Some(requested)
+    };
+    let dir = paths::switch_apmi_dir(&app, chosen)?;
+    config::set_apmi_dir(&app, chosen)?;
+
+    let data_dir = paths::config_dir(&app);
+    let mut log = vec![format!("APMI 目录已切换到 {}", dir.display())];
+    match apmi_custom::detect_version(&dir) {
+        Some(version) => {
+            let _ = apmi::write_record_raw(&data_dir, &version, &format!("dir:{}", dir.display()));
+            let _ = config::set_loader_version(&app, &version);
+            log.push(format!("已识别本机 APMI 运行时 {}", version));
+        }
+        None => apmi::clear_record(&data_dir),
+    }
+    log.extend(apmi::ensure_workspace());
+    Ok(log)
+}
+
+/// 列出各角色已保存的预览图（folder → 本地绝对路径）
+#[tauri::command]
+pub fn list_character_previews(game_root: String) -> Vec<previews::Preview> {
+    let root = mods::mods_dir(Path::new(&game_root));
+    let folders = mods::list_folders(Path::new(&game_root));
+    previews::list(&root, &folders)
+}
+
 /// 3DMigoto 调试开关当前状态（读 d3dx.ini）
 #[tauri::command]
 pub fn get_debug_state(game_root: String) -> CmdResult<debug::DebugState> {
@@ -225,7 +327,7 @@ pub async fn toggle_overlay(app: AppHandle) -> CmdResult<bool> {
 #[tauri::command]
 pub fn read_loader_log(game_root: String, lines: Option<usize>) -> CmdResult<Vec<String>> {
     let _ = &game_root;
-    let path = paths::d3m_dir().join("d3d11_log.txt");
+    let path = paths::apmi_dir().join("d3d11_log.txt");
     let take = lines.unwrap_or(40).min(400);
 
     // 只 seek 读取文件尾部 64KB：开启 calls 日志时文件每秒膨胀数 MB，
@@ -270,7 +372,7 @@ pub struct DumpFile {
 }
 
 fn notes_path(_game_root: &Path) -> std::path::PathBuf {
-    paths::d3m_dir().join("ShaderFixes").join("_apmanager_notes.json")
+    paths::apmi_dir().join("ShaderFixes").join("_apmanager_notes.json")
 }
 
 fn load_notes(game_root: &Path) -> std::collections::HashMap<String, String> {
@@ -284,7 +386,7 @@ fn load_notes(game_root: &Path) -> std::collections::HashMap<String, String> {
 #[tauri::command]
 pub fn list_dumps(game_root: String) -> CmdResult<Vec<DumpFile>> {
     let root = Path::new(&game_root);
-    let dir = paths::d3m_dir().join("ShaderFixes");
+    let dir = paths::apmi_dir().join("ShaderFixes");
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -335,12 +437,12 @@ pub fn save_model_note(game_root: String, file: String, note: String) -> CmdResu
     let mut notes = load_notes(root);
     notes.insert(file.clone(), note.clone());
     let raw = serde_json::to_string_pretty(&notes).map_err(|e| format!("序列化备注失败: {}", e))?;
-    fs::create_dir_all(paths::d3m_dir().join("ShaderFixes"))
+    fs::create_dir_all(paths::apmi_dir().join("ShaderFixes"))
         .map_err(|e| format!("创建 ShaderFixes 失败: {}", e))?;
     fs::write(notes_path(root), raw).map_err(|e| format!("写入备注失败: {}", e))?;
 
     // 按备注创建归档文件夹
-    fs::create_dir_all(paths::d3m_dir().join("ShaderFixes").join(&note))
+    fs::create_dir_all(paths::apmi_dir().join("ShaderFixes").join(&note))
         .map_err(|e| format!("创建文件夹失败: {}", e))?;
 
     list_dumps(game_root)
@@ -748,8 +850,158 @@ pub fn save_install_path(app: AppHandle, path: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn toggle_mod(game_root: String, name: String) -> CmdResult<Vec<mods::ModInfo>> {
+pub fn toggle_mod(game_root: String, name: String) -> CmdResult<mods::ModToggle> {
     mods::toggle_mod(Path::new(&game_root), &name)
+}
+
+/// 新建角色 / 场景等目录（角色用原名，场景 / 武器 / 特效补分类前缀）
+#[tauri::command]
+pub fn create_mod_folder(
+    game_root: String,
+    name: String,
+    category: Option<String>,
+) -> CmdResult<Vec<String>> {
+    mods::create_folder(
+        Path::new(&game_root),
+        &name,
+        category.as_deref().unwrap_or("角色"),
+    )
+}
+
+#[tauri::command]
+pub fn rename_mod_folder(
+    game_root: String,
+    from: String,
+    to: String,
+) -> CmdResult<Vec<String>> {
+    mods::rename_folder(Path::new(&game_root), &from, &to)
+}
+
+#[tauri::command]
+pub fn delete_mod_folder(game_root: String, name: String) -> CmdResult<Vec<String>> {
+    mods::delete_folder(Path::new(&game_root), &name)
+}
+
+/// 在资源管理器中打开某个角色目录（空目录名 = Mods 根）
+#[tauri::command]
+pub fn open_mod_folder(app: AppHandle, game_root: String, folder: String) -> CmdResult<()> {
+    let dir = mods::folder_path(Path::new(&game_root), &folder)?;
+    if !dir.is_dir() {
+        return Err(format!("目录不存在: {}", dir.display()));
+    }
+    open_dir(&app, &dir)
+}
+
+#[tauri::command]
+pub fn rename_mod(
+    game_root: String,
+    name: String,
+    new_name: String,
+) -> CmdResult<Vec<mods::ModInfo>> {
+    mods::rename_mod(Path::new(&game_root), &name, &new_name)
+}
+
+#[tauri::command]
+pub fn delete_mod(game_root: String, name: String) -> CmdResult<Vec<mods::ModInfo>> {
+    mods::delete_mod(Path::new(&game_root), &name)
+}
+
+/// 备注 / 置顶：存在配置目录的 mod_meta.json，不改动 Mod 文件夹内容
+#[tauri::command]
+pub fn get_mod_meta(app: AppHandle) -> modmeta::ModMeta {
+    modmeta::load(&app)
+}
+
+#[tauri::command]
+pub fn set_mod_note(app: AppHandle, name: String, note: String) -> CmdResult<modmeta::ModMeta> {
+    modmeta::set_note(&app, &name, &note)
+}
+
+#[tauri::command]
+pub fn set_mod_pinned(app: AppHandle, name: String, pinned: bool) -> CmdResult<modmeta::ModMeta> {
+    modmeta::set_pinned(&app, &name, pinned)
+}
+
+/// 新建自定义外观分区（分区只做整理与筛选，不分移动文件）
+#[tauri::command]
+pub fn create_mod_section(
+    app: AppHandle,
+    character: String,
+    name: String,
+    subtitle: String,
+) -> CmdResult<modmeta::ModMeta> {
+    modmeta::create_section(&app, &character, &name, &subtitle)
+}
+
+/// 删除自定义分区：分区里的 Mod 归回「原角色」，不删除任何文件
+#[tauri::command]
+pub fn delete_mod_section(app: AppHandle, id: String) -> CmdResult<modmeta::ModMeta> {
+    modmeta::delete_section(&app, &id)
+}
+
+/// 归档：把 Mod 归到某个分区（`base` = 归回原角色）
+#[tauri::command]
+pub fn set_mod_section(app: AppHandle, name: String, section: String) -> CmdResult<modmeta::ModMeta> {
+    modmeta::assign_section(&app, &name, &section)
+}
+
+/// 只读解析 Mod 目录里 ini 声明的快捷键，读不到就返回空表
+#[tauri::command]
+pub fn list_mod_hotkeys(name: String) -> Vec<hotkeys::Hotkey> {
+    match mods::mod_dir(Path::new(""), &name) {
+        Ok(dir) => hotkeys::for_mod(&dir),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// 整组启用 / 停用
+#[tauri::command]
+pub fn set_folder_enabled(
+    game_root: String,
+    folder: String,
+    enabled: bool,
+) -> CmdResult<Vec<mods::ModInfo>> {
+    mods::set_folder_enabled(Path::new(&game_root), &folder, enabled)
+}
+
+/// 单选模式：启用目标并停用同目录其它 mod
+#[tauri::command]
+pub fn toggle_mod_single(game_root: String, name: String) -> CmdResult<Vec<mods::ModInfo>> {
+    mods::toggle_single(Path::new(&game_root), &name)
+}
+
+/// 选择要导入的 mod 文件（多选 ini/zip）或文件夹，返回绝对路径
+#[tauri::command]
+pub fn pick_mod_sources(app: AppHandle, mode: String) -> Vec<String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let dialog = app.dialog().file();
+    if mode == "folder" {
+        dialog
+            .blocking_pick_folder()
+            .and_then(|f| f.into_path().ok())
+            .map(|p| vec![p.to_string_lossy().to_string()])
+            .unwrap_or_default()
+    } else {
+        dialog
+            .add_filter("Mod 文件", &["ini", "zip"])
+            .blocking_pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|f| f.into_path().ok())
+            .map(|p| p.to_string_lossy().to_string())
+            .collect()
+    }
+}
+
+/// 把 ini / 文件夹 / zip 导入到指定角色目录，返回最新 mod 列表
+#[tauri::command]
+pub fn import_mods(
+    game_root: String,
+    folder: String,
+    sources: Vec<String>,
+) -> CmdResult<Vec<mods::ModInfo>> {
+    mods::import_mods(Path::new(&game_root), &folder, &sources)
 }
 
 #[cfg(windows)]

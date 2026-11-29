@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 
 import { OVERLAY_VISIBILITY_EVENT } from "../constants";
-import { api } from "../lib/api";
+import { api, assetSrc } from "../lib/api";
+import { normalizeFolderName, renameFolderName } from "../lib/characterView";
 import { toErrorMessage } from "../lib/format";
+import { displayModName } from "../lib/modGroup";
 import { appendLogLines, clearLogStore } from "../lib/logStore";
 import { isTauri, PREVIEW_NOTICE } from "../lib/tauri-env";
 import type {
@@ -11,6 +13,7 @@ import type {
   ApmiStatus,
   AppInfo,
   BusyAction,
+  CharacterPreview,
   DebugOption,
   DebugState,
   DumpFile,
@@ -71,12 +74,20 @@ function sameStatus(a: Status, b: Status): boolean {
   );
 }
 
+/** 写操作结果：页面据此弹 message，成功/失败文案统一由数据层给出 */
+export interface ModOpResult {
+  ok: boolean;
+  text: string;
+}
+
 export function useLauncher() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [status, setStatus] = useState<Status>(EMPTY_STATUS);
   const [mods, setMods] = useState<ModItem[]>([]);
   // Mods 下的一级目录（含空目录）：用户新建的目录也要在侧栏出现
   const [modFolders, setModFolders] = useState<string[]>([]);
+  // 角色预览图：folder → asset:// 地址（来自各角色目录下的 preview.webp/png）
+  const [previews, setPreviews] = useState<Record<string, string>>({});
   const [path, setPath] = useState("");
   const [pathValid, setPathValid] = useState<boolean | null>(null);
   const [wallpaper, setWallpaper] = useState<string | null>(null);
@@ -195,10 +206,29 @@ export function useLauncher() {
 
   const refreshMods = useCallback(() => loadMods(pathRef.current), [loadMods]);
 
-  const run = useCallback(async (label: BusyAction, task: () => Promise<void>) => {
+  /** 读取各角色目录下的预览图，转成 WebView 可显示的 asset:// 地址 */
+  const refreshPreviews = useCallback(async () => {
+    try {
+      const list: CharacterPreview[] = await api.listCharacterPreviews(
+        pathRef.current.trim(),
+      );
+      const next: Record<string, string> = {};
+      for (const item of list) {
+        const src = assetSrc(item.path);
+        if (src) {
+          next[item.folder] = src;
+        }
+      }
+      setPreviews(next);
+    } catch {
+      setPreviews({});
+    }
+  }, []);
+
+  const run = useCallback(async <T,>(label: BusyAction, task: () => Promise<T>): Promise<T> => {
     setBusy(label);
     try {
-      await task();
+      return await task();
     } finally {
       setBusy(null);
     }
@@ -429,6 +459,9 @@ export function useLauncher() {
       // 游戏版本 / 下载状态（官方启动器协议；无网络时静默）
       refreshPatcherCheck();
 
+      // 角色预览图（与游戏目录无关，Mods 目录下的 preview 图片）
+      void refreshPreviews();
+
       // 静默预载多平台安装列表（供「游戏目录」卡片选择）；无历史路径时顺便自动选用
       let found: GameInstallOption[] = [];
       try {
@@ -458,7 +491,7 @@ export function useLauncher() {
         push("未自动检测到游戏，请点击 [自动检测] 或 [浏览…] 手动定位", "warn");
       }
     })();
-  }, [push, loadMods]);
+  }, [push, loadMods, refreshPreviews]);
 
   // 状态轮询：页面不可见时跳过，重新可见时立即补一次
   useEffect(() => {
@@ -861,8 +894,12 @@ export function useLauncher() {
           return;
         }
         try {
-          setMods(await api.toggleMod(gameRoot, name));
-          push(`已切换: ${name}`, "ok");
+          const result = await api.toggleMod(gameRoot, name);
+          setMods(result.mods);
+          push(
+            `${result.enabled ? "已启用" : "已停用"}: ${displayModName(result.name)}`,
+            "ok",
+          );
         } catch (error) {
           push(`切换失败: ${toErrorMessage(error)}`, "error");
         }
@@ -871,24 +908,152 @@ export function useLauncher() {
     [run, push],
   );
 
+  /** 角色目录 / Mod 写操作的统一封装：返回 ok 与文案，页面据此弹 message */
+  const modWrite = useCallback(
+    (failLabel: string, task: (gameRoot: string) => Promise<string>) =>
+      run("mods", async (): Promise<ModOpResult> => {
+        const gameRoot = pathRef.current.trim();
+        if (!gameRoot) {
+          return { ok: false, text: "请先选择游戏目录" };
+        }
+        try {
+          const text = await task(gameRoot);
+          push(text, "ok");
+          return { ok: true, text };
+        } catch (error) {
+          const text = toErrorMessage(error);
+          push(`${failLabel}: ${text}`, "error");
+          return { ok: false, text };
+        }
+      }),
+    [run, push],
+  );
+
+  /** 新建角色 / 场景目录（角色用原名，场景 / 武器 / 特效补分类前缀） */
+  const createFolder = useCallback(
+    (name: string, category: string) =>
+      modWrite("创建目录失败", async (gameRoot) => {
+        setModFolders(await api.createModFolder(gameRoot, name, category));
+        await loadMods(gameRoot);
+        return `已创建目录 ${normalizeFolderName(name, category)}`;
+      }),
+    [modWrite, loadMods],
+  );
+
+  const renameFolder = useCallback(
+    (from: string, to: string) =>
+      modWrite("重命名目录失败", async (gameRoot) => {
+        setModFolders(await api.renameModFolder(gameRoot, from, to));
+        await loadMods(gameRoot);
+        await refreshPreviews();
+        return `已重命名 ${from} → ${renameFolderName(from, to)}`;
+      }),
+    [modWrite, loadMods, refreshPreviews],
+  );
+
+  const deleteFolder = useCallback(
+    (name: string) =>
+      modWrite("删除目录失败", async (gameRoot) => {
+        setModFolders(await api.deleteModFolder(gameRoot, name));
+        await loadMods(gameRoot);
+        await refreshPreviews();
+        return `已删除目录 ${name}`;
+      }),
+    [modWrite, loadMods, refreshPreviews],
+  );
+
+  /** 在资源管理器打开角色目录（空串 = Mods 根） */
+  const openModFolder = useCallback(
+    (folder: string) => {
+      const gameRoot = pathRef.current.trim();
+      if (!gameRoot) {
+        push("请先选择游戏目录", "warn");
+        return Promise.resolve();
+      }
+      return api.openModFolder(gameRoot, folder).catch((error) => {
+        push(toErrorMessage(error), "warn");
+      });
+    },
+    [push],
+  );
+
+  /** 打开任意绝对目录（Mod 行「打开所在目录」用） */
+  const openFolderPath = useCallback(
+    (path: string) =>
+      api.openFolder(path).catch((error) => {
+        push(toErrorMessage(error), "warn");
+      }),
+    [push],
+  );
+
+  const renameMod = useCallback(
+    (name: string, newName: string) =>
+      modWrite("重命名 Mod 失败", async (gameRoot) => {
+        setMods(await api.renameMod(gameRoot, name, newName));
+        return `已重命名 Mod: ${newName}`;
+      }),
+    [modWrite],
+  );
+
+  const deleteMod = useCallback(
+    (name: string) =>
+      modWrite("删除 Mod 失败", async (gameRoot) => {
+        setMods(await api.deleteMod(gameRoot, name));
+        return `已删除 Mod: ${name}`;
+      }),
+    [modWrite],
+  );
+
+  /** 整组启用 / 停用（整组启用可能去掉角色目录前缀，目录表一并刷新） */
+  const setFolderEnabled = useCallback(
+    (folder: string, enabled: boolean) =>
+      modWrite(enabled ? "启用全部失败" : "停用全部失败", async (gameRoot) => {
+        setMods(await api.setFolderEnabled(gameRoot, folder, enabled));
+        setModFolders(await api.listModFolders(gameRoot).catch(() => [] as string[]));
+        return enabled ? "已启用该目录全部 Mod" : "已停用该目录全部 Mod";
+      }),
+    [modWrite],
+  );
+
+  /** 单选模式：启用目标并停用同角色其它 Mod */
+  const toggleModSingle = useCallback(
+    (name: string) =>
+      modWrite("切换失败", async (gameRoot) => {
+        setMods(await api.toggleModSingle(gameRoot, name));
+        return `已启用（单选）: ${displayModName(name)}`;
+      }),
+    [modWrite],
+  );
+
+  /** 选择要导入的 mod 文件（多选 ini/zip）或文件夹 */
+  const pickModSources = useCallback(
+    (mode: "files" | "folder") =>
+      api.pickModSources(mode).catch((error: unknown) => {
+        push(toErrorMessage(error), "warn");
+        return [] as string[];
+      }),
+    [push],
+  );
+
+  /** 导入 ini / 文件夹 / zip 到指定目录（空串 = Mods 根） */
+  const importMods = useCallback(
+    (folder: string, sources: string[]) =>
+      modWrite("导入失败", async (gameRoot) => {
+        setMods(await api.importMods(gameRoot, folder, sources));
+        return `已导入 ${sources.length} 项到 ${folder || "Mods"}`;
+      }),
+    [modWrite],
+  );
+
+  /** 打开 Mods 目录（在 APMI 目录下，不依赖游戏目录） */
   const openModsDir = useCallback(() => {
-    const gameRoot = pathRef.current.trim();
-    if (!gameRoot) {
-      push("请先选择游戏目录", "warn");
-      return Promise.resolve();
-    }
-    return api.openModsDir(gameRoot).catch((error) => {
+    return api.openModsDir(pathRef.current.trim()).catch((error) => {
       push(toErrorMessage(error), "warn");
     });
   }, [push]);
 
   const openShaderFixesDir = useCallback(() => {
-    const gameRoot = pathRef.current.trim();
-    if (!gameRoot) {
-      push("请先选择游戏目录", "warn");
-      return Promise.resolve();
-    }
-    return api.openShaderFixesDir(gameRoot).catch((error) => {
+    return api.openShaderFixesDir(pathRef.current.trim()).catch((error) => {
       push(toErrorMessage(error), "warn");
     });
   }, [push]);
@@ -1023,6 +1188,48 @@ export function useLauncher() {
     });
   }, [run, push, pushMany, refreshStatus]);
 
+  /** 只刷新 APMI 运行时状态（接管 / 覆盖 / 改配置后调用，不写启动日志） */
+  const refreshApmi = useCallback(async () => {
+    const next = await api.apmiStatus().catch(() => null);
+    if (next) {
+      setApmi(next);
+    }
+  }, []);
+
+  /** 切换 APMI 运行时目录：改配置 + 刷新运行时状态与 Mods 列表（不搬动已有 Mods） */
+  const applyApmiDir = useCallback(
+    (dir: string | null) =>
+      run("apmi", async () => {
+        try {
+          const lines = await api.setApmiDir(dir ?? "");
+          pushMany(lines, "ok");
+          await refreshApmi();
+          await refreshStatus();
+          await refreshMods();
+          await refreshPreviews();
+        } catch (error) {
+          push(`切换 APMI 目录失败: ${toErrorMessage(error)}`, "error");
+        }
+      }),
+    [run, push, pushMany, refreshApmi, refreshStatus, refreshMods, refreshPreviews],
+  );
+
+  /** 选择新的 APMI 目录（可直接指向已安装的 APMI，如 E:\MOD\APMI） */
+  const changeApmiDir = useCallback(async () => {
+    try {
+      const picked = await api.pickApmiDir(apmi?.dir ?? "");
+      if (!picked) {
+        return;
+      }
+      await applyApmiDir(picked);
+    } catch (error) {
+      push(toErrorMessage(error), "warn");
+    }
+  }, [apmi, applyApmiDir, push]);
+
+  /** 恢复默认 APMI 目录（`<数据根>\APMI`） */
+  const resetApmiDir = useCallback(() => applyApmiDir(null), [applyApmiDir]);
+
   /** 检查 APMI 运行时更新（手动） */
   const checkLoaderUpdate = useCallback(() => {
     return run("update", async () => {
@@ -1086,6 +1293,7 @@ export function useLauncher() {
     status,
     mods,
     folders: modFolders,
+    previews,
     path,
     pathValid,
     busy,
@@ -1118,6 +1326,17 @@ export function useLauncher() {
     updateChannel,
     updateInjectMode,
     toggleMod,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    openModFolder,
+    openFolderPath,
+    renameMod,
+    deleteMod,
+    setFolderEnabled,
+    toggleModSingle,
+    pickModSources,
+    importMods,
     openModsDir,
     openShaderFixesDir,
     openGameDir,
@@ -1138,6 +1357,9 @@ export function useLauncher() {
     apmi,
     apmiProgress,
     installApmi,
+    refreshApmi,
+    changeApmiDir,
+    resetApmiDir,
     checkLoaderUpdate,
     performLoaderUpdate,
     debug,
