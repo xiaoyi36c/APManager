@@ -135,6 +135,9 @@ export const api = {
   deleteModSection: (id: string) => guard(() => invoke<ModMeta>("delete_mod_section", { id })),
   setModSection: (name: string, section: string) =>
     guard(() => invoke<ModMeta>("set_mod_section", { name, section })),
+  /** 保存某个角色目录的自定义 Mod 顺序（「自定义」排序） */
+  setModOrder: (folder: string, order: string[]) =>
+    guard(() => invoke<ModMeta>("set_mod_order", { folder, order })),
 
   /** 只读解析 Mod 的 ini，拿到声明的快捷键 */
   listModHotkeys: (name: string) => guard(() => invoke<ModHotkey[]>("list_mod_hotkeys", { name })),

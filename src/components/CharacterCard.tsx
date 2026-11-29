@@ -1,4 +1,5 @@
 import { memo } from "react";
+import type { DragEvent } from "react";
 import { Button } from "antd";
 import {
   DeleteOutlined,
@@ -9,6 +10,7 @@ import {
 import { cardInitial } from "../lib/characterView";
 import type { CharacterCardData } from "../lib/characterView";
 import { formatSize } from "../lib/format";
+import { skinsOf } from "../lib/skinCatalog";
 import { Tooltip } from "./SafeTooltip";
 
 interface CharacterCardProps {
@@ -18,6 +20,12 @@ interface CharacterCardProps {
   onRename: (card: CharacterCardData) => void;
   onDelete: (card: CharacterCardData) => void;
   onOpenFolder: (folder: string) => void;
+  /** 「常用」排序的拖拽（整卡可拖），缺省不可拖 */
+  onDragStart?: (event: DragEvent<HTMLElement>) => void;
+  onDragOver?: (event: DragEvent<HTMLElement>) => void;
+  onDrop?: (event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: (event: DragEvent<HTMLElement>) => void;
+  isDragOver?: boolean;
 }
 
 /** 角色一览卡片：印章式封面 + 名称/英文名 + Mod 统计 + 悬停操作 */
@@ -28,14 +36,27 @@ export const CharacterCard = memo(function CharacterCard({
   onRename,
   onDelete,
   onOpenFolder,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+  isDragOver = false,
 }: CharacterCardProps) {
   const empty = card.mods.length === 0;
   const subtitle = card.en ?? card.folder;
+  const skinCount = skinsOf(card.label).length;
 
   return (
     <article
-      className={`character-card${empty ? " is-empty" : ""}`}
+      className={`character-card${empty ? " is-empty" : ""}${
+        isDragOver ? " is-drag-over" : ""
+      }`}
       data-category={card.category}
+      draggable={Boolean(onDragStart)}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
     >
       <div
         className="character-card-main"
@@ -58,9 +79,18 @@ export const CharacterCard = memo(function CharacterCard({
               src={card.preview}
               alt=""
               loading="lazy"
+              draggable={false}
             />
           )}
           <span className="character-category">{card.category}</span>
+          {skinCount > 0 && (
+            <span
+              className="character-skin-badge"
+              title={`${skinCount} 款官方皮肤，可在分区里切换查看`}
+            >
+              👗 {skinCount} 款皮肤
+            </span>
+          )}
           <span
             className={`character-count${card.enabled > 0 ? " is-on" : ""}`}
             title={`${card.enabled} 个启用 / 共 ${card.mods.length} 个`}

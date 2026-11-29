@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { DragEvent, ReactNode } from "react";
 import {
   Button,
   Empty,
@@ -41,12 +41,25 @@ interface ModListProps {
   titlebar?: ReactNode;
   /** 外观分区导航（由角色页渲染，放在标题栏与排序栏之间） */
   sectionsBar?: ReactNode;
-  /** 可归档的分区（原角色 + 官方装扮 + 自定义） */
-  sections: { id: string; name: string; kind: "base" | "official" | "custom" }[];
+  /**
+   * 可归档的分区（原角色 + 官方装扮 + 自定义）。
+   * 带上 modCount / enabledCount 时，归档下拉会显示「N 启用 / M Mod」
+   */
+  sections: {
+    id: string;
+    name: string;
+    kind: "base" | "official" | "custom";
+    modCount?: number;
+    enabledCount?: number;
+  }[];
   /** 当前所在分区 id */
   sectionId: string;
   /** 归档：把 Mod 移进指定分区（base = 归回原角色） */
   onArchive: (name: string, sectionId: string) => void;
+  /** 「自定义」排序的当前顺序（mod_meta.json，缺省按名称） */
+  order?: string[];
+  /** 拖拽排序完成：保存完整顺序并切换到「自定义」排序 */
+  onSaveOrder?: (order: string[]) => void;
   /** 空列表时的文案覆盖（分区里没有 Mod 时与整个目录为空区分开） */
   emptyTitle?: string;
   emptyHint?: string;
@@ -68,10 +81,12 @@ interface ModListProps {
   onSetAllEnabled: (enabled: boolean) => void;
 }
 
-const SORT_OPTIONS: { label: string; value: ModSort }[] = [
+const SORT_OPTIONS: { label: string; value: ModSort; title?: string }[] = [
   { label: "名称", value: "name" },
   { label: "状态", value: "enabled" },
   { label: "大小", value: "size" },
+  { label: "时间", value: "time", title: "按加入管理器的时间排序（新的在前）" },
+  { label: "自定义", value: "custom", title: "拖拽行首手柄调整顺序，拖拽后自动切换" },
 ];
 
 export type ModViewMode = "list" | "gallery";
@@ -102,6 +117,8 @@ export const ModList = memo(function ModList({
   sections,
   sectionId,
   onArchive,
+  order = [],
+  onSaveOrder,
   emptyTitle,
   emptyHint,
   pinned,
@@ -136,8 +153,8 @@ export const ModList = memo(function ModList({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const visible = useMemo(
-    () => sortMods(filterMods(mods, keyword), sort, pinned),
-    [mods, keyword, sort, pinned],
+    () => sortMods(filterMods(mods, keyword), sort, pinned, order),
+    [mods, keyword, sort, pinned, order],
   );
 
   // 与参考一致：选中项回落到首个 Mod，删掉 / 被筛掉时也不会让面板空着
@@ -261,6 +278,53 @@ export const ModList = memo(function ModList({
     setDetailCollapsed(false);
   }, []);
 
+  /** 拖拽排序进行中的 Mod（只有拖行首手柄才会置位，避免误拖整行） */
+  const dragName = useRef<string | null>(null);
+  const [dragOverName, setDragOverName] = useState<string | null>(null);
+
+  const startRowDrag = (name: string, event: DragEvent) => {
+    dragName.current = name;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", name);
+  };
+
+  const overRowDrag = (name: string, event: DragEvent) => {
+    if (!dragName.current || dragName.current === name) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    setDragOverName(name);
+  };
+
+  const endRowDrag = () => {
+    dragName.current = null;
+    setDragOverName(null);
+  };
+
+  /** 落下：把拖拽 Mod 移到目标位置，保存完整顺序并自动切到「自定义」排序 */
+  const dropRowDrag = (targetName: string, event: DragEvent) => {
+    event.preventDefault();
+    const from = dragName.current;
+    endRowDrag();
+    if (!from || from === targetName || !onSaveOrder) {
+      return;
+    }
+    const list = visible.map((mod) => mod.name);
+    const fromIdx = list.indexOf(from);
+    const toIdx = list.indexOf(targetName);
+    if (fromIdx < 0 || toIdx < 0) {
+      return;
+    }
+    list.splice(toIdx, 0, ...list.splice(fromIdx, 1));
+    // 不在当前筛选 / 分区里的 Mod 按原有相对顺序追加在后面，顺序不会丢
+    const rest = (order.length > 0 ? order : mods.map((mod) => mod.name)).filter(
+      (name) => !list.includes(name),
+    );
+    setSort("custom");
+    onSaveOrder([...list, ...rest]);
+  };
+
   /** 当前筛选结果里第一个启用的 Mod（默认排序下排最前），用于「定位」 */
   const firstEnabled = useMemo(() => visible.find((mod) => mod.enabled) ?? null, [visible]);
 
@@ -282,6 +346,11 @@ export const ModList = memo(function ModList({
   const emptyState =
     mods.length === 0 ? (
       <div className="fill-empty">
+        {sectionId !== "base" && (
+          <div className="fill-empty-skin" aria-hidden="true">
+            👗
+          </div>
+        )}
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={null} />
         <p className="fill-empty-title">{emptyTitle ?? "这个目录还没有 Mod"}</p>
         <p className="fill-empty-hint">
@@ -340,6 +409,7 @@ export const ModList = memo(function ModList({
                   key={option.value}
                   type="button"
                   className={`mod-sort-option${sort === option.value ? " is-active" : ""}`}
+                  title={option.title}
                   onClick={() => setSort(option.value)}
                 >
                   {option.label}
@@ -445,7 +515,7 @@ export const ModList = memo(function ModList({
                     data-mod-name={mod.name}
                     className={`mod-row${active ? " is-selected" : ""}${
                       mod.enabled ? "" : " is-disabled"
-                    }`}
+                    }${dragOverName === mod.name ? " is-drag-over" : ""}`}
                     role="button"
                     tabIndex={0}
                     aria-pressed={active}
@@ -457,7 +527,20 @@ export const ModList = memo(function ModList({
                         pick(mod.name);
                       }
                     }}
+                    onDragOver={(event) => overRowDrag(mod.name, event)}
+                    onDrop={(event) => dropRowDrag(mod.name, event)}
+                    onDragLeave={endRowDrag}
                   >
+                    <span
+                      className="mod-row-drag"
+                      draggable
+                      title="拖拽调整顺序（自动切到自定义排序）"
+                      aria-label={`拖拽排序 ${modLabel(mod)}`}
+                      onDragStart={(event) => startRowDrag(mod.name, event)}
+                      onDragEnd={endRowDrag}
+                    >
+                      ⋮⋮
+                    </span>
                     <span
                       className="mod-row-switch"
                       onClick={(event) => event.stopPropagation()}
@@ -633,17 +716,23 @@ export const ModList = memo(function ModList({
                       value={sectionId}
                       aria-label="归档到外观分区"
                       popupMatchSelectWidth={false}
-                      options={sections.map((item) => ({
-                        value: item.id,
-                        label:
+                      options={sections.map((item) => {
+                        const name =
                           item.kind === "base"
                             ? "原角色"
                             : item.kind === "official"
                               ? `${item.name} · 官方`
-                              : item.name,
-                      }))}
+                              : item.name;
+                        // 与参考一致：下拉里带上各分区的 Mod 计数
+                        const stats =
+                          typeof item.modCount === "number"
+                            ? ` · ${item.enabledCount ?? 0} 启用 / ${item.modCount} Mod`
+                            : "";
+                        return { value: item.id, label: `${name}${stats}` };
+                      })}
                       onChange={(value) => onArchive(selectedMod.name, value)}
                     />
+                    <span className="mod-section-pick-note">只调整整理位置，不改变启用状态</span>
                   </dd>
                 </div>
                 <div className="mod-detail-row">

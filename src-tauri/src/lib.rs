@@ -105,6 +105,7 @@ pub fn run() {
             commands::create_mod_section,
             commands::delete_mod_section,
             commands::set_mod_section,
+            commands::set_mod_order,
             commands::list_mod_hotkeys,
             commands::set_folder_enabled,
             commands::toggle_mod_single,

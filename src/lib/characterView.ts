@@ -12,7 +12,7 @@ export const CATEGORY_OPTIONS = ["全部", "角色", "场景", "武器", "特效
 export type CharacterCategory = (typeof CATEGORY_OPTIONS)[number];
 export type CharacterCategoryKey = Exclude<CharacterCategory, "全部">;
 
-export type CharacterSort = "roster" | "name" | "mods";
+export type CharacterSort = "common" | "roster" | "name" | "mods";
 
 export interface CharacterCardData {
   /** Mods 下的一级目录名 */
@@ -160,8 +160,27 @@ export function filterCards(
   });
 }
 
-/** 卡片排序：图鉴顺序（构建时已排好）/ 名称 / Mod 数量 */
-export function sortCards(cards: CharacterCardData[], sort: CharacterSort): CharacterCardData[] {
+/**
+ * 卡片排序：常用（拖拽调整过的顺序，缺省按图鉴顺序）/ 图鉴顺序 / 名称 / Mod 数量。
+ * `commonOrder` 是用户拖拽后的目录顺序，不在列表里的目录按原顺序附加在后。
+ */
+export function sortCards(
+  cards: CharacterCardData[],
+  sort: CharacterSort,
+  commonOrder: string[] = [],
+): CharacterCardData[] {
+  if (sort === "common") {
+    if (commonOrder.length === 0) {
+      return cards;
+    }
+    const rank = new Map(commonOrder.map((folder, index) => [folder, index]));
+    return [...cards].sort(
+      (a, b) =>
+        (rank.get(a.folder) ?? Number.MAX_SAFE_INTEGER) -
+          (rank.get(b.folder) ?? Number.MAX_SAFE_INTEGER) ||
+        folderRank(a.folder) - folderRank(b.folder),
+    );
+  }
   if (sort === "name") {
     return [...cards].sort((a, b) => a.label.localeCompare(b.label, "zh-Hans-CN"));
   }
@@ -174,7 +193,7 @@ export function sortCards(cards: CharacterCardData[], sort: CharacterSort): Char
   return cards;
 }
 
-export type ModSort = "name" | "enabled" | "size";
+export type ModSort = "name" | "enabled" | "size" | "time" | "custom";
 
 /** 详情页 Mod 筛选：完整路径或显示名包含关键词 */
 export function filterMods(mods: ModItem[], keyword: string): ModItem[] {
@@ -189,8 +208,17 @@ export function filterMods(mods: ModItem[], keyword: string): ModItem[] {
   );
 }
 
-/** 详情页 Mod 排序：置顶始终在前，其余按所选方式 */
-export function sortMods(mods: ModItem[], sort: ModSort, pinned: string[] = []): ModItem[] {
+/**
+ * 详情页 Mod 排序：置顶始终在前，其余按所选方式。
+ * `order` 是「自定义」排序用的 Mod 相对路径列表（mod_meta.json 里的顺序），
+ * 不在列表里的 Mod 按名称排在后面。
+ */
+export function sortMods(
+  mods: ModItem[],
+  sort: ModSort,
+  pinned: string[] = [],
+  order: string[] = [],
+): ModItem[] {
   const byName = (a: ModItem, b: ModItem) =>
     displayModName(a.name).localeCompare(displayModName(b.name), "zh-Hans-CN");
 
@@ -198,6 +226,18 @@ export function sortMods(mods: ModItem[], sort: ModSort, pinned: string[] = []):
   const byPin = (a: ModItem, b: ModItem) =>
     Number(pinnedSet.has(b.name)) - Number(pinnedSet.has(a.name));
 
+  if (sort === "custom") {
+    const rank = new Map(order.map((name, index) => [name, index]));
+    const byOrder = (a: ModItem, b: ModItem) => {
+      const ra = rank.get(a.name);
+      const rb = rank.get(b.name);
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return byName(a, b);
+    };
+    return [...mods].sort((a, b) => byPin(a, b) || byOrder(a, b));
+  }
   if (sort === "enabled") {
     return [...mods].sort(
       (a, b) => byPin(a, b) || Number(b.enabled) - Number(a.enabled) || byName(a, b),
@@ -205,6 +245,15 @@ export function sortMods(mods: ModItem[], sort: ModSort, pinned: string[] = []):
   }
   if (sort === "size") {
     return [...mods].sort((a, b) => byPin(a, b) || b.size - a.size || byName(a, b));
+  }
+  if (sort === "time") {
+    // 新的在前（加入管理器时间 = 文件夹创建/修改时间）
+    return [...mods].sort(
+      (a, b) =>
+        byPin(a, b) ||
+        (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
+        byName(a, b),
+    );
   }
   return [...mods].sort((a, b) => byPin(a, b) || byName(a, b));
 }

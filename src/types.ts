@@ -57,6 +57,8 @@ export interface ModItem {
   size: number;
   /** 递归 ini 数量（含变体备份，仅展示） */
   iniCount: number;
+  /** 文件夹时间（unix 秒）：优先创建时间，回退修改时间；没有则为 null（时间排序用） */
+  createdAt: number | null;
   /** Mod 文件夹一级目录里的任意一张图片（绝对路径），没有则为 null */
   preview?: string | null;
 }
@@ -87,6 +89,8 @@ export interface ModMeta {
   sections: Record<string, ModSection[]>;
   /** Mod 相对路径 → 分区 id；没有记录视为「原角色」 */
   sectionOf: Record<string, string>;
+  /** 角色目录 → 自定义排序的 Mod 相对路径列表（「自定义」排序用） */
+  order: Record<string, string[]>;
 }
 
 /** Mod 的 ini 里声明的快捷键（只读解析） */

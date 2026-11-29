@@ -1668,11 +1668,6 @@ body.overlay-mode {
   font-weight: 600;
 }
 
-.character-add-hint {
-  color: var(--muted);
-  font-size: 11px;
-}
-
 .character-empty {
   flex: 1 0 auto;
 }
@@ -2236,6 +2231,131 @@ body.overlay-mode {
 
 .mod-detail-section-pick .ant-select {
   width: 140px;
+}
+
+/* 分区行的说明小字：强调只整理、不启停 */
+.mod-section-pick-note {
+  flex: 1 0 auto;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+/* Mod 行拖拽手柄：默认淡显，悬停行时出现 */
+.mod-row-drag {
+  flex-shrink: 0;
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: -2px;
+  line-height: 1;
+  cursor: grab;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.mod-row:hover .mod-row-drag,
+.mod-row.is-selected .mod-row-drag {
+  opacity: 0.75;
+}
+
+.mod-row-drag:active {
+  cursor: grabbing;
+}
+
+/* 拖拽悬停目标行：上边框亮线提示落点 */
+.mod-row.is-drag-over {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* 角色卡拖拽悬停：描边提示落点 */
+.character-card.is-drag-over {
+  outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 2px;
+}
+
+/* 角色卡上的官方皮肤角标（对齐参考 character-skin-count-badge） */
+.character-skin-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 16px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #fff;
+  background: color-mix(in srgb, var(--accent) 86%, #000 14%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 空分区占位的裙子图标（对齐参考 appearance-section-empty-state） */
+.fill-empty-skin {
+  font-size: 34px;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+/* 拖入 Mod 时的全屏遮罩（对齐参考 global-drop-overlay，用本项目的变量） */
+.mod-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 14%, rgb(0 0 0 / 35%));
+  backdrop-filter: blur(4px);
+}
+
+.mod-drop-overlay-card {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px 48px;
+  border: 2px dashed color-mix(in srgb, var(--accent) 65%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--stage-bg) 92%, transparent);
+  text-align: center;
+}
+
+.mod-drop-overlay-card h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.mod-drop-overlay-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.mod-drop-overlay-icon {
+  font-size: 46px;
+  line-height: 1;
+}
+
+/* 确认安装弹窗里列出的拖入路径 */
+.mod-drop-paths {
+  display: grid;
+  gap: 4px;
+  max-height: 140px;
+  margin: 0;
+  overflow-y: auto;
+}
+
+.mod-drop-path {
+  padding: 4px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  font-size: 12px;
+  word-break: break-all;
+  color: var(--muted);
 }
 
 /* 视图切换：描边药丸，与「单选」同高（填充留给主操作「导入 Mod」） */

@@ -945,6 +945,16 @@ pub fn set_mod_section(app: AppHandle, name: String, section: String) -> CmdResu
     modmeta::assign_section(&app, &name, &section)
 }
 
+/// 保存某个角色目录的自定义 Mod 顺序（「自定义」排序）
+#[tauri::command]
+pub fn set_mod_order(
+    app: AppHandle,
+    folder: String,
+    order: Vec<String>,
+) -> CmdResult<modmeta::ModMeta> {
+    modmeta::set_mod_order(&app, &folder, &order)
+}
+
 /// 只读解析 Mod 目录里 ini 声明的快捷键，读不到就返回空表
 #[tauri::command]
 pub fn list_mod_hotkeys(name: String) -> Vec<hotkeys::Hotkey> {
@@ -984,7 +994,7 @@ pub fn pick_mod_sources(app: AppHandle, mode: String) -> Vec<String> {
             .unwrap_or_default()
     } else {
         dialog
-            .add_filter("Mod 文件", &["ini", "zip"])
+            .add_filter("Mod 文件", &["ini", "zip", "7z", "rar"])
             .blocking_pick_files()
             .unwrap_or_default()
             .into_iter()

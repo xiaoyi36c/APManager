@@ -138,6 +138,8 @@ pub struct ModInfo {
     pub ini_count: usize,
     /// Mod 文件夹一级目录里的任意一张图片（绝对路径），没有则为 None
     pub preview: Option<String>,
+    /// 文件夹时间（unix 秒）：优先创建时间，拿不到时回退修改时间；仅用于「时间」排序展示
+    pub created_at: Option<u64>,
 }
 
 /// 单条启停结果：带上方向，前端据此提示「已启用 / 已停用」
@@ -233,8 +235,17 @@ fn mod_preview(dir: &Path) -> Option<PathBuf> {
     preferred.cloned().or_else(|| images.into_iter().next())
 }
 
-fn dir_stats(path: &Path) -> (u64, usize) {
-    let meta = match fs::symlink_metadata(path) {
+/// 文件夹时间（unix 秒）：优先创建时间（NTFS 有），拿不到回退修改时间。
+/// 只用于「时间」排序展示，FAT32 等场景两者可能相等
+fn dir_created_at(path: &Path) -> Option<u64> {
+    let meta = fs::metadata(path).ok()?;
+    let time = meta.created().or_else(|_| meta.modified()).ok()?;
+    time.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|span| span.as_secs())
+}
+
+fn dir_stats(path: &Path) -> (u64, usize) {    let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(_) => return (0, 0),
     };
@@ -302,6 +313,7 @@ fn list_mods_in(root: &Path) -> Result<Vec<ModInfo>, String> {
                 size,
                 ini_count,
                 preview: mod_preview(&path).map(|p| p.to_string_lossy().to_string()),
+                created_at: dir_created_at(&path),
             });
         }
     }
@@ -941,7 +953,84 @@ fn extract_zip(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 导入 mod：文件夹递归复制、zip 解压到 `<zip 名>\`、单个 ini 包进同名文件夹
+/// 压缩包条目名是否可疑：绝对路径、穿越上级目录或 macOS 垃圾目录，导入时直接跳过
+fn is_unsafe_entry_name(name: &str) -> bool {
+    let path = Path::new(name);
+    if path.is_absolute() {
+        return true;
+    }
+    let mut components = path.components();
+    if let Some(first) = components.next() {
+        match first {
+            Component::Prefix(_) | Component::RootDir => return true,
+            Component::Normal(part) => {
+                if part.to_string_lossy().eq_ignore_ascii_case("__MACOSX") {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    components.any(|component| component == Component::ParentDir)
+}
+
+/// 把压缩包条目写到磁盘：目录建目录，文件写内容
+fn write_archive_entry(is_dir: bool, path: &Path, reader: &mut dyn std::io::Read) -> std::io::Result<()> {
+    if is_dir {
+        fs::create_dir_all(path)?;
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = fs::File::create(path)?;
+    std::io::copy(reader, &mut file)?;
+    Ok(())
+}
+
+/// 解压 7z 到目标目录（跳过可疑条目；加密压缩包走 sevenz-rust 的报错）
+fn extract_7z(src: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|e| format!("创建目录 {} 失败: {}", dest.display(), e))?;
+    sevenz_rust::decompress_file_with_extract_fn(src, dest, |entry, reader, path| {
+        if is_unsafe_entry_name(entry.name()) {
+            return Ok(true);
+        }
+        write_archive_entry(entry.is_directory(), path, reader).map_err(sevenz_rust::Error::io)?;
+        Ok(true)
+    })
+    .map_err(|e| format!("解压 7z 失败 {}: {}（加密压缩包请先解密后再导入）", src.display(), e))?;
+    Ok(())
+}
+
+/// 解压 rar 到目标目录（多卷包自动定位第一个分卷；加密压缩包不支持）
+fn extract_rar(src: &Path, dest: &Path) -> Result<(), String> {
+    // 先打开归档再建目录：坏包失败时不残留空 Mod 文件夹
+    let mut archive = unrar::Archive::new(src)
+        .as_first_part()
+        .open_for_processing()
+        .map_err(|e| format!("解析 rar 失败 {}: {}（加密压缩包请先解密后再导入）", src.display(), e))?;
+    fs::create_dir_all(dest).map_err(|e| format!("创建目录 {} 失败: {}", dest.display(), e))?;
+    loop {
+        let header = match archive.read_header() {
+            Ok(Some(header)) => header,
+            Ok(None) => break,
+            Err(e) => return Err(format!("解压 rar 失败 {}: {}", src.display(), e)),
+        };
+        let name = header.entry().filename.to_string_lossy().to_string();
+        archive = if !header.entry().is_file() || is_unsafe_entry_name(&name) {
+            header
+                .skip()
+                .map_err(|e| format!("解压 rar 失败 {}: {}", src.display(), e))?
+        } else {
+            header
+                .extract_with_base(dest)
+                .map_err(|e| format!("解压 rar 失败 {}: {}", src.display(), e))?
+        };
+    }
+    Ok(())
+}
+
+/// 导入 mod：文件夹递归复制、zip / 7z / rar 解压到 `<压缩包名>\`、单个 ini 包进同名文件夹
 pub fn import_mods(
     game_root: &Path,
     folder: &str,
@@ -994,6 +1083,20 @@ fn import_mods_in(root: &Path, folder: &str, sources: &[String]) -> Result<Vec<M
                 .unwrap_or_else(|| "导入的Mod".to_string());
             let dest = unique_path(&dir, &stem, true);
             extract_zip(src, &dest)?;
+        } else if ext == "7z" {
+            let stem = src
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "导入的Mod".to_string());
+            let dest = unique_path(&dir, &stem, true);
+            extract_7z(src, &dest)?;
+        } else if ext == "rar" {
+            let stem = src
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "导入的Mod".to_string());
+            let dest = unique_path(&dir, &stem, true);
+            extract_rar(src, &dest)?;
         } else if ext == "ini" {
             // 一个文件夹 = 一个 Mod：单文件也先建同名文件夹
             let stem = src
@@ -1006,7 +1109,7 @@ fn import_mods_in(root: &Path, folder: &str, sources: &[String]) -> Result<Vec<M
                 .map_err(|e| format!("复制 {} 失败: {}", source, e))?;
         } else {
             return Err(format!(
-                "不支持的格式: {}（请选择 .ini / .zip / 文件夹）",
+                "不支持的格式: {}（请选择 .ini / .zip / .7z / .rar / 文件夹）",
                 file_name
             ));
         }
@@ -1275,5 +1378,50 @@ mod tests {
             b"dup"
         );
         assert!(!root.join("角色_寒悠悠").exists());
+    }
+
+    #[test]
+    fn imports_7z_archive() {
+        let root = temp_mods("sevenzip");
+        let base = root.parent().unwrap();
+        fs::create_dir_all(root.join("X")).unwrap();
+        let src = base.join("泳装A");
+        write(&src.join("mod.ini"), b"a");
+        write(&src.join("贴图/tex.dds"), b"bb");
+        let archive = base.join("泳装A.7z");
+        sevenz_rust::compress_to_path(&src, &archive).expect("生成测试 7z");
+
+        let mods =
+            import_mods_in(&root, "X", &[archive.to_string_lossy().to_string()]).unwrap();
+        assert_eq!(names(&mods), vec!["X/泳装A"]);
+        assert!(root.join("X/泳装A/mod.ini").is_file());
+        assert!(root.join("X/泳装A/贴图/tex.dds").is_file());
+    }
+
+    #[test]
+    fn rejects_unsupported_extension() {
+        let root = temp_mods("reject");
+        let base = root.parent().unwrap();
+        fs::create_dir_all(root.join("X")).unwrap();
+        write(&base.join("x.exe"), b"nope");
+
+        let err = import_mods_in(&root, "X", &[base.join("x.exe").to_string_lossy().to_string()])
+            .unwrap_err();
+        assert!(err.contains("不支持的格式"), "{}", err);
+        assert!(err.contains(".7z"), "{}", err);
+    }
+
+    #[test]
+    fn rejects_broken_rar_with_readable_error() {
+        let root = temp_mods("rar");
+        let base = root.parent().unwrap();
+        fs::create_dir_all(root.join("X")).unwrap();
+        let fake = base.join("坏包.rar");
+        fs::write(&fake, b"not a rar").unwrap();
+
+        let err =
+            import_mods_in(&root, "X", &[fake.to_string_lossy().to_string()]).unwrap_err();
+        assert!(err.contains("rar"), "{}", err);
+        assert!(!root.join("X").join("坏包").exists());
     }
 }

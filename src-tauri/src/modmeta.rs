@@ -50,6 +50,9 @@ pub struct ModMeta {
     /// Mod 相对路径 → 分区 id；没有记录视为「原角色」
     #[serde(default)]
     pub section_of: BTreeMap<String, String>,
+    /// 角色目录 → 自定义排序的 Mod 相对路径列表（「自定义」排序用）
+    #[serde(default)]
+    pub order: BTreeMap<String, Vec<String>>,
 }
 
 fn meta_file(app: &AppHandle) -> PathBuf {
@@ -177,6 +180,38 @@ pub fn assign_section(app: &AppHandle, name: &str, section: &str) -> Result<ModM
     Ok(meta)
 }
 
+/// 保存某个角色目录的自定义 Mod 顺序；空列表 = 清除该目录的顺序
+pub fn set_mod_order(
+    app: &AppHandle,
+    character: &str,
+    order: &[String],
+) -> Result<ModMeta, String> {
+    let mut meta = load(app);
+    set_mod_order_in(&mut meta, character, order)?;
+    store(app, &meta)?;
+    Ok(meta)
+}
+
+/// 去空、按首次出现去重；全空则清掉该目录的记录
+fn set_mod_order_in(meta: &mut ModMeta, character: &str, order: &[String]) -> Result<(), String> {
+    let character = character.trim();
+    if character.is_empty() {
+        return Err("角色目录不能为空".to_string());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let list: Vec<String> = order
+        .iter()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty() && seen.insert(name.clone()))
+        .collect();
+    if list.is_empty() {
+        meta.order.remove(character);
+    } else {
+        meta.order.insert(character.to_string(), list);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +276,33 @@ mod tests {
         assert!(meta.section_of.is_empty());
         assign_section_in(&mut meta, "涂山小玉/A", "");
         assert!(meta.section_of.is_empty());
+    }
+
+    #[test]
+    fn mod_order_is_trimmed_deduped_and_cleared() {
+        let mut meta = ModMeta::default();
+        set_mod_order_in(
+            &mut meta,
+            "涂山小玉",
+            &[
+                "涂山小玉/B".to_string(),
+                " 涂山小玉/A ".to_string(),
+                "涂山小玉/B".to_string(),
+                String::new(),
+            ],
+        )
+        .expect("保存顺序");
+        assert_eq!(
+            meta.order.get("涂山小玉"),
+            Some(&vec![
+                "涂山小玉/B".to_string(),
+                "涂山小玉/A".to_string()
+            ])
+        );
+
+        set_mod_order_in(&mut meta, "涂山小玉", &[]).expect("清空顺序");
+        assert!(!meta.order.contains_key("涂山小玉"));
+
+        assert!(set_mod_order_in(&mut meta, "  ", &["a".to_string()]).is_err());
     }
 }

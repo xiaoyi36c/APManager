@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DragEvent } from "react";
 import {
   App as AntdApp,
   Button,
@@ -54,6 +55,8 @@ import {
   stripDisabledPrefix,
 } from "../lib/modGroup";
 import { formatSize } from "../lib/format";
+import { isTauri } from "../lib/tauri-env";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { BusyAction, ModHotkey, ModItem, ModMeta } from "../types";
 
 /** 角色页需要的写操作（数据层统一返回 ok / 文案，页面负责 toast） */
@@ -89,14 +92,17 @@ interface CharactersViewProps {
   actions: CharacterActions;
 }
 
-const SORT_OPTIONS: { label: string; value: CharacterSort }[] = [
+const SORT_OPTIONS: { label: string; value: CharacterSort; title?: string }[] = [
+  { label: "常用", value: "common", title: "按你拖拽调整过的顺序显示，拖拽卡片即可调整" },
   { label: "图鉴顺序", value: "roster" },
   { label: "名称", value: "name" },
   { label: "Mod 数量", value: "mods" },
 ];
 
-const CATEGORY_SELECT = ["角色", "场景", "武器", "特效"].map((value) => ({
-  label: value,
+/** 角色卡「常用」顺序的 localStorage 键（仅 UI 偏好，不进 mod_meta.json） */
+const CARD_ORDER_KEY = "apmanager.cardOrder";
+
+const CATEGORY_SELECT = ["角色", "场景", "武器", "特效"].map((value) => ({  label: value,
   value,
 }));
 
@@ -158,9 +164,28 @@ export function CharactersView({
     pinned: [],
     sections: {},
     sectionOf: {},
+    order: {},
   });
   /** 当前角色选中的外观分区（按角色目录分别记忆） */
   const [activeSection, setActiveSection] = useState(BASE_SECTION_ID);
+  /** 角色卡「常用」顺序（纯 UI 偏好，存 localStorage） */
+  const [cardOrder, setCardOrderState] = useState<string[]>(() => {
+    try {
+      const parsed: unknown = JSON.parse(
+        window.localStorage.getItem(CARD_ORDER_KEY) ?? "[]",
+      );
+      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  /** 拖拽导入：拖进窗口的 Mod 文件 / 文件夹（drop 后弹确认安装） */
+  const [dropDragging, setDropDragging] = useState(false);
+  const [dropOpen, setDropOpen] = useState(false);
+  const [dropPaths, setDropPaths] = useState<string[]>([]);
+  const [dropTarget, setDropTarget] = useState("");
+  /** 当前角色目录的 ref：拖放监听只注册一次，drop 时从这里取默认目标 */
+  const activeFolderRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,6 +197,7 @@ export function CharactersView({
             ...value,
             sections: value.sections ?? {},
             sectionOf: value.sectionOf ?? {},
+            order: value.order ?? {},
           });
         }
       })
@@ -186,6 +212,56 @@ export function CharactersView({
   useEffect(() => {
     window.localStorage.setItem("apmanager.singleMode", singleMode ? "1" : "0");
   }, [singleMode]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CARD_ORDER_KEY, JSON.stringify(cardOrder));
+    } catch {
+      // localStorage 不可用时忽略，顺序只在本次会话内生效
+    }
+  }, [cardOrder]);
+
+  // 拖拽导入：把 Mod 文件 / 文件夹拖进窗口（Tauri 原生拖放，浏览器预览下没有该事件）
+  useEffect(() => {
+    // getCurrentWebview 依赖 Tauri 运行时注入的窗口元数据，预览环境直接跳过
+    if (!isTauri) {
+      return;
+    }
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    try {
+      void getCurrentWebview()
+        .onDragDropEvent((event) => {
+          if (event.payload.type === "enter" || event.payload.type === "over") {
+            setDropDragging(true);
+            return;
+          }
+          setDropDragging(false);
+          if (event.payload.type === "drop" && event.payload.paths.length > 0) {
+            setDropPaths(event.payload.paths);
+            setDropTarget(activeFolderRef.current ?? "");
+            setDropOpen(true);
+          }
+        })
+        .then((stop) => {
+          if (cancelled) {
+            stop();
+          } else {
+            unlisten = stop;
+          }
+        })
+        .catch(() => {
+          // 拖放事件不可用时忽略，导入仍可走「导入 Mod」按钮
+        });
+    } catch {
+      // 运行时缺少窗口元数据时忽略
+      return;
+    }
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     window.localStorage.setItem("apmanager.modView", modView);
@@ -225,13 +301,15 @@ export function CharactersView({
           ? scoped
           : scoped.filter((card) => card.category === category),
         sort,
+        cardOrder,
       ),
-    [scoped, category, sort],
+    [scoped, category, sort, cardOrder],
   );
   const activeCard = useMemo(
     () => cards.find((card) => card.folder === selectedFolder) ?? null,
     [cards, selectedFolder],
   );
+  activeFolderRef.current = activeCard?.folder ?? null;
 
   /** 当前角色的分区（原角色 + 官方装扮 + 自定义），带各自的 Mod 与启用计数 */
   const sections = useMemo<ModSectionView[]>(
@@ -268,6 +346,51 @@ export function CharactersView({
     }
     window.localStorage.setItem(`apmanager.section.${activeCard.folder}`, activeSection);
   }, [activeSection, activeCard?.folder]);
+
+  /** 角色卡「常用」排序的拖拽状态（整卡可拖，只在「常用」排序下调整顺序） */
+  const cardDrag = useRef<string | null>(null);
+  const [cardDragOver, setCardDragOver] = useState<string | null>(null);
+
+  const startCardDrag = (folder: string, event: DragEvent<HTMLElement>) => {
+    cardDrag.current = folder;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", folder);
+  };
+
+  const overCardDrag = (folder: string, event: DragEvent<HTMLElement>) => {
+    if (!cardDrag.current || cardDrag.current === folder) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    setCardDragOver(folder);
+  };
+
+  const endCardDrag = () => {
+    cardDrag.current = null;
+    setCardDragOver(null);
+  };
+
+  /** 落下：把拖拽卡片移到目标位置，保存「常用」顺序并自动切到常用排序 */
+  const dropCardDrag = (folder: string, event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    const from = cardDrag.current;
+    endCardDrag();
+    if (!from || from === folder) {
+      return;
+    }
+    const list = visible.map((card) => card.folder);
+    const fromIdx = list.indexOf(from);
+    const toIdx = list.indexOf(folder);
+    if (fromIdx < 0 || toIdx < 0) {
+      return;
+    }
+    list.splice(toIdx, 0, ...list.splice(fromIdx, 1));
+    // 被筛掉的目录按原相对顺序追加在后，顺序不丢
+    const rest = cards.map((card) => card.folder).filter((item) => !list.includes(item));
+    setSort("common");
+    setCardOrderState([...list, ...rest]);
+  };
 
   const notify = (result: ModOpResult) => {
     if (result.ok) {
@@ -472,6 +595,45 @@ export function CharactersView({
     }
   };
 
+  /** 保存「自定义」排序（mod_meta.json），失败只提示、界面保持拖完的样子 */
+  const saveModOrder = async (next: string[]) => {
+    if (!activeCard) {
+      return;
+    }
+    try {
+      setMeta(await api.setModOrder(activeCard.folder, next));
+    } catch (error) {
+      message.error(`保存排序失败：${String(error)}`);
+    }
+  };
+
+  /** 确认安装拖进来的 Mod（ini / 文件夹 / zip 复制到目标角色目录） */
+  const confirmDropInstall = async () => {
+    if (dropPaths.length === 0 || !dropTarget || submitting) {
+      return;
+    }
+    setSubmitting(true);
+    try {
+      notify(await actions.importMods(dropTarget, dropPaths));
+      setDropOpen(false);
+      setDropPaths([]);
+      onSelectFolder(dropTarget);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  /** 角色一览页的导入入口：选好文件 / 文件夹后弹「确认安装」选目标角色 */
+  const importPicked = async (mode: "files" | "folder") => {
+    const sources = await actions.pickModSources(mode);
+    if (sources.length === 0) {
+      return;
+    }
+    setDropPaths(sources);
+    setDropTarget(activeCard?.folder ?? "");
+    setDropOpen(true);
+  };
+
   const dialogs = (
     <>
       <Modal
@@ -562,6 +724,52 @@ export function CharactersView({
           </Typography.Text>
         </div>
       </Modal>
+
+      {/* 拖拽导入：把 Mod 文件 / 文件夹拖进窗口后确认目标角色 */}
+      <Modal
+        open={dropOpen}
+        title="确认安装 Mod"
+        okText="确认安装"
+        cancelText="取消"
+        confirmLoading={submitting}
+        okButtonProps={{ disabled: dropPaths.length === 0 || !dropTarget }}
+        onOk={() => void confirmDropInstall()}
+        onCancel={() => setDropOpen(false)}
+      >
+        <div className="character-form">
+          <p className="mod-drop-paths">
+            {dropPaths.map((path) => (
+              <span key={path} className="mod-drop-path" title={path}>
+                {path}
+              </span>
+            ))}
+          </p>
+          <Select
+            aria-label="目标角色"
+            value={dropTarget || undefined}
+            placeholder="选择目标角色"
+            style={{ width: "100%" }}
+            options={folders.map((item) => ({ value: item, label: item }))}
+            onChange={(value) => setDropTarget(value)}
+          />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            ini / 文件夹 / zip / 7z / rar 都可以直接拖入，将复制到目标角色目录。
+          </Typography.Text>
+        </div>
+      </Modal>
+
+      {/* 拖入文件时的全屏遮罩（对齐参考 global-drop-overlay） */}
+      {dropDragging && (
+        <div className="mod-drop-overlay" role="status">
+          <div className="mod-drop-overlay-card">
+            <div className="mod-drop-overlay-icon" aria-hidden="true">
+              📁
+            </div>
+            <h2>拖入 Mod 文件 / 文件夹</h2>
+            <p>松开鼠标后确认安装信息</p>
+          </div>
+        </div>
+      )}
     </>
   );
 
@@ -571,29 +779,33 @@ export function CharactersView({
       <div className="page-wrap page-scroll page-with-heading character-page">
         <header className="page-heading">
           <div>
-            <h1>角色与模型</h1>
-            <p>按角色归档 Mods\&lt;角色名&gt;\，点卡片管理该角色的 Mod</p>
+            <h1>模型列表</h1>
           </div>
           <div className="character-head-side">
             <span className="page-heading-meta">
               {cards.length} 个目录 · {mods.length} 个 Mod · {enabled} 个启用
             </span>
             <div className="character-head-actions">
-              <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={openCreate}>
-                新增角色
+              <Button
+                icon={<ImportOutlined aria-hidden="true" />}
+                disabled={busy !== null}
+                onClick={() => void importPicked("files")}
+              >
+                批量导入
+              </Button>
+              <Button
+                icon={<FileAddOutlined aria-hidden="true" />}
+                disabled={busy !== null}
+                onClick={() => void importPicked("folder")}
+              >
+                整合包导入
               </Button>
               <Button
                 icon={<ReloadOutlined aria-hidden="true" />}
                 loading={busy === "mods"}
                 onClick={actions.refresh}
               >
-                刷新
-              </Button>
-              <Button
-                icon={<FolderOpenOutlined aria-hidden="true" />}
-                onClick={() => actions.openModFolder("")}
-              >
-                打开 Mods
+                刷新/整理
               </Button>
             </div>
           </div>
@@ -642,7 +854,6 @@ export function CharactersView({
               <PlusOutlined />
             </span>
             <span className="character-add-title">新增角色</span>
-            <span className="character-add-hint">创建与角色同名的目录</span>
           </button>
 
           {visible.map((card) => (
@@ -654,6 +865,11 @@ export function CharactersView({
               onRename={openRename}
               onDelete={confirmDelete}
               onOpenFolder={actions.openModFolder}
+              onDragStart={(event) => startCardDrag(card.folder, event)}
+              onDragOver={(event) => overCardDrag(card.folder, event)}
+              onDrop={(event) => dropCardDrag(card.folder, event)}
+              onDragEnd={endCardDrag}
+              isDragOver={cardDragOver === card.folder}
             />
           ))}
         </div>
@@ -819,6 +1035,10 @@ export function CharactersView({
         sectionId={currentSection.id}
         onArchive={(name, id) => {
           void archiveMod(name, id);
+        }}
+        order={meta.order[activeCard.folder] ?? []}
+        onSaveOrder={(next) => {
+          void saveModOrder(next);
         }}
         emptyTitle={currentSection.id === BASE_SECTION_ID ? undefined : "当前分区还没有 Mod"}
         emptyHint={
